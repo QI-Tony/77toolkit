@@ -27,7 +27,7 @@ const searchTitles = {
 const searchDescriptions = {
   "json-fix": "Repair invalid JSON, format API responses, and review the result before copying or downloading. Free, ad-free, and processed locally without uploading your data.",
   "text-clean": "Remove Markdown-style and copied AI text formatting while preserving readable paragraphs. Paste, clean, and copy plain text locally. Free and ad-free.",
-  "image-compressor": "Reduce JPEG and WebP file size with adjustable quality. Compare the preview and size before downloading. Free, ad-free image compression without uploads.",
+  "image-compressor": "Compress to 200 KB, 500 KB, or a custom limit with a measured JPEG or WebP preview. Compare the preview and size before downloading. Free, ad-free image compression without uploads.",
   "color-spectrum": "Extract a color palette from an image, inspect individual pixels, and export colors. Free, ad-free, and processed locally without uploading your image.",
   "metadata-remover": "Remove EXIF and other embedded image metadata by re-encoding locally. Preview the result before downloading and review the limitations. Free and ad-free.",
 };

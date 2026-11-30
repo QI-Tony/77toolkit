@@ -11,7 +11,8 @@ export default defineConfig({
         <a class="workflow-card" href="${escapeHtml(href ?? `/tools/${slug}/`)}">
           <span class="workflow-category">${escapeHtml(category)}</span>
           <h3>${escapeHtml(label)}</h3><p>${escapeHtml(detail)}</p>
-          <span class="workflow-action">${href ? "Open checklist" : "Open tool"} <span aria-hidden="true">→</span></span>
+          ${slug === "screenshot-redactor" ? '<span class="sample-receipt"><b>Order #DEMO-2048</b><span>Alex Example · $24.00</span></span>' : ""}
+          <span class="workflow-action">${slug === "screenshot-redactor" ? "Try sample receipt" : href ? "Open checklist" : "Open tool"} <span aria-hidden="true">→</span></span>
         </a>`).join("");
       return applyPageMetadata(html, homeMetadata)
         .replaceAll("{{TOOL_COUNT}}", String(toolCatalog.length))

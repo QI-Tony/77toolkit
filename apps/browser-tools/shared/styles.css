@@ -904,3 +904,13 @@ textarea.compact-output { min-height: 110px; }
 }
 
 .research-canvas[hidden] { display: none; }
+
+#shot-canvas { display: block; max-width: 100%; height: auto; margin: 1rem 0; touch-action: none; cursor: crosshair; }
+#shot-canvas[hidden] { display: none; }
+.table-diff-result { overflow: auto; }
+.table-diff-result th, .table-diff-result td { text-align: left; padding: .45rem .8rem; border-bottom: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
+#quality-field[hidden], #custom-limit[hidden] { display: none; }
+.figure-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.figure-pair[hidden] { display: none; }
+.figure-viewport { overflow: auto; max-height: 60vh; background: #fff; }
+.figure-viewport canvas { display: block; width: var(--figure-width,100%); max-width: none; }

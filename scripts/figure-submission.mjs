@@ -24,7 +24,7 @@ export function createFigureSubmissionPage(script) {
           </div>
           <figcaption>In this example, direct labels and a striped fill distinguish Group B (80) from Group A (60) in both color and grayscale.</figcaption>
         </figure>
-        <p><a href="/tools/scientific-palette/">Open Scientific Palette Studio and try the color vision previews</a></p>
+        <p><a href="/tools/scientific-palette/">Open Scientific Palette Studio to preview your own PNG in grayscale and simulated color vision</a></p>
       </section>
       <section class="tool-panel">
         <h2>2. Check effective resolution at print size</h2>

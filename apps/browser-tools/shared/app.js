@@ -1,3 +1,6 @@
+import { addFigurePreview } from "./figure-preview.mjs";
+import { renderTableDiff } from "./table-diff.mjs";
+import { renderRedactor } from "./screenshot-redactor.mjs";
 import { renderResearch } from "./research.mjs";
 import { convertInteger, convertJsonString, buildCampaignUrl } from "./utilities.mjs";
 
@@ -1940,15 +1943,54 @@ function baseFilename(filename) {
   return filename.replace(/\.[^.]+$/, "") || "77toolkit-image";
 }
 
+// Keep only measured candidates within the byte ceiling. Try smaller dimensions
+// after exhausting the quality range at the original dimensions.
+async function fitImage(decoded, mime, ceiling, current) {
+  let width = decoded.width;
+  let height = decoded.height;
+  for (let attempt = 0; attempt < 12 && current(); attempt++) {
+    const canvas = renderCanvas(decoded.image, width, height, mime);
+    const encode = async quality => {
+      const blob = await canvasBlob(canvas, mime, quality);
+      if (!current()) throw new Error("Image settings changed.");
+      if (blob.type !== mime) throw new Error("This browser cannot export that format.");
+      return blob;
+    };
+    let candidate = await encode(0.94);
+    if (candidate.size <= ceiling) return { blob: candidate, width, height };
+    const floor = await encode(0.10);
+    if (floor.size <= ceiling) {
+      candidate = floor;
+      let low = 0.10;
+      let high = 0.94;
+      for (let step = 0; step < 7; step++) {
+        const quality = (low + high) / 2;
+        const blob = await encode(quality);
+        if (blob.size <= ceiling) { low = quality; candidate = blob; }
+        else high = quality;
+      }
+      return { blob: candidate, width, height };
+    }
+    if (width === 1 && height === 1) break;
+    const scale = Math.min(0.8, Math.sqrt(ceiling / floor.size) * 0.95);
+    const nextScale = scale * Math.min(width / decoded.width, height / decoded.height);
+    width = Math.max(1, Math.floor(decoded.width * nextScale));
+    height = Math.max(1, Math.floor(decoded.height * nextScale));
+  }
+  throw new Error("No export met this limit. Try a larger target or a different format.");
+}
+
 function renderImageTransform(mode) {
   const settings = {
     compressor: {
       heading: "Compress an image",
-      help: "Choose JPEG or WebP and adjust quality to balance detail and file size.",
+      help: "Choose a quality setting or fit your image under a measured file size. Review the result before downloading.",
       action: "Compress image",
       controls: `
         <label class="field"><span>Output format</span><select id="image-format"><option value="webp">WebP</option><option value="jpeg">JPEG</option></select></label>
-        <label class="field" style="grid-column: span 2"><span>Quality</span><div class="range-row"><input id="image-quality" type="range" min="10" max="100" value="78"><span class="range-value" id="quality-value">78%</span></div></label>`,
+        <label class="field"><span>Compression mode</span><select id="image-target"><option value="manual">Manual quality</option><option value="200">200 KB</option><option value="500">500 KB</option><option value="custom">Custom limit</option></select></label>
+        <label class="field" id="custom-limit" hidden><span>Limit in KB (1 KB = 1,000 bytes)</span><input id="limit-kb" type="number" min="0.001" step="any" value="200"></label>
+        <label class="field" id="quality-field" style="grid-column: span 2"><span>Quality</span><div class="range-row"><input id="image-quality" type="range" min="10" max="100" value="78"><span class="range-value" id="quality-value">78%</span></div></label>`,
     },
     resizer: {
       heading: "Resize an image",
@@ -2006,6 +2048,27 @@ function renderImageTransform(mode) {
     });
   }
 
+  let revision = 0;
+  let selection = 0;
+  function clearResult() {
+    revision++;
+    state.blob = null;
+    byId("download-image").disabled = true;
+    byId("result-preview").replaceChildren();
+    byId("result-size").textContent = byId("result-dimensions").textContent = "—";
+    if (state.resultUrl) URL.revokeObjectURL(state.resultUrl);
+    state.resultUrl = null;
+    setStatus("");
+  }
+  root.querySelector(".control-grid").addEventListener("input", () => {
+    clearResult();
+    if (mode === "compressor") {
+      const target = byId("image-target").value;
+      byId("custom-limit").hidden = target !== "custom";
+      byId("quality-field").hidden = target !== "manual";
+    }
+  });
+
   function outputDetails() {
     const selected = byId("image-format").value;
     if (selected !== "same") return mimeDetails(selected);
@@ -2028,9 +2091,17 @@ function renderImageTransform(mode) {
   }
 
   async function chooseFile(file) {
+    const request = ++selection;
+    clearResult();
+    state.decoded?.image.close?.();
+    state.decoded = null;
+    byId("process-image").disabled = true;
+    byId("original-preview").replaceChildren();
+    byId("original-dimensions").textContent = byId("original-size").textContent = "—";
     try {
-      if (state.decoded && typeof state.decoded.image.close === "function") state.decoded.image.close();
-      state.decoded = await decodeImage(file);
+      const decoded = await decodeImage(file);
+      if (request !== selection) { decoded.image.close?.(); return; }
+      state.decoded = decoded;
       state.file = file;
       state.blob = null;
       if (state.originalUrl) URL.revokeObjectURL(state.originalUrl);
@@ -2049,7 +2120,7 @@ function renderImageTransform(mode) {
       }
       setStatus(`${file.name} is ready.`, "success");
     } catch (error) {
-      setStatus(error.message, "error");
+      if (request === selection) setStatus(error.message, "error");
     }
   }
 
@@ -2071,14 +2142,32 @@ function renderImageTransform(mode) {
   }
 
   byId("process-image").addEventListener("click", async () => {
+    clearResult();
+    const request = revision;
     try {
       if (!state.decoded) throw new Error("Choose an image first.");
       const width = mode === "resizer" ? Math.round(Number(byId("image-width").value)) : state.decoded.width;
       const height = mode === "resizer" ? Math.round(Number(byId("image-height").value)) : state.decoded.height;
       if (!width || !height || width > 16384 || height > 16384 || width * height > 60_000_000) throw new Error("Output dimensions must be between 1 px and 16,384 px and below 60 megapixels.");
       const details = outputDetails();
+      const target = byId("image-target")?.value || "manual";
+      if (target !== "manual") {
+        const kb = Number(target === "custom" ? byId("limit-kb").value : target);
+        const ceiling = Math.floor(kb * 1000);
+        if (!Number.isSafeInteger(ceiling) || ceiling < 1) throw new Error("Enter a positive file size in KB (at least one byte).");
+        setStatus("Checking encoded sizes…");
+        const fit = await fitImage(state.decoded, details.mime, ceiling, () => request === revision);
+        if (request !== revision) return;
+        state.blob = fit.blob;
+        state.extension = details.extension;
+        updateResultPreview(fit.blob, fit.width, fit.height);
+        byId("result-size").textContent = fit.blob.size.toLocaleString() + " bytes";
+        setStatus(`Meets ${kb} KB. ${fit.width !== width || fit.height !== height ? "Dimensions reduced. Review the smaller preview before download." : "Original dimensions preserved."}`, "success");
+        return;
+      }
       const canvas = renderCanvas(state.decoded.image, width, height, details.mime);
       const result = await canvasBlob(canvas, details.mime, quality ? Number(quality.value) / 100 : 0.92);
+      if (request !== revision) return;
       state.blob = result;
       state.extension = details.extension;
       updateResultPreview(result, width, height);
@@ -2091,7 +2180,7 @@ function renderImageTransform(mode) {
         setStatus(`Created ${width.toLocaleString()} × ${height.toLocaleString()} ${details.extension.toUpperCase()} image.`, "success");
       }
     } catch (error) {
-      setStatus(error.message, "error");
+      if (request === revision) setStatus(error.message, "error");
     }
   });
 
@@ -2291,7 +2380,12 @@ function renderUtmBuilder() {
 }
 
 const renderers = {
-  "scientific-palette": () => renderResearch("scientific-palette", { root, setStatus, copyText, downloadBlob, parseCsv }),
+  "screenshot-redactor": () => renderRedactor({ root, decodeImage, canvasBlob, downloadBlob, setStatus }),
+  "table-diff": () => renderTableDiff({ root, parseCsv, setStatus }),
+  "scientific-palette": () => {
+    renderResearch("scientific-palette", { root, setStatus, copyText, downloadBlob, parseCsv });
+    addFigurePreview(root, decodeImage);
+  },
   "figure-dpi": () => renderResearch("figure-dpi", { root, setStatus, copyText, downloadBlob, parseCsv }),
   "figure-panels": () => renderResearch("figure-panels", { root, setStatus, copyText, downloadBlob, parseCsv }),
   "research-csv": () => renderResearch("research-csv", { root, setStatus, copyText, downloadBlob, parseCsv }),

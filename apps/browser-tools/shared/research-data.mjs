@@ -140,3 +140,25 @@ export function cleanReferences(text, format, deduplicate) {
   // Keep the original BibTeX verbatim for diagnostics, including comments and macros.
   return { issues, text: deduplicate ? output.join("\n\n") + "\n" : text, removed: records.length - output.length };
 }
+
+const linearChannels = Array.from({length: 256}, (_, channel) => {
+  const v = channel / 255;
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+});
+const encodedChannels = Uint8Array.from({length: 65536}, (_, channel) => {
+  const v = channel / 65535;
+  return Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1/2.4) - 0.055));
+});
+
+export function simulatePixels(data, mode) {
+  const matrix = matrices[mode];
+  if (!matrix) throw new Error("Choose a supported preview mode.");
+  for (let i = 0; i < data.length; i += 4) {
+    const r = linearChannels[data[i]], g = linearChannels[data[i+1]], b = linearChannels[data[i+2]];
+    for (let c = 0; c < 3; c++) {
+      const row = matrix[c];
+      const v = Math.min(1, Math.max(0, row[0]*r + row[1]*g + row[2]*b));
+      data[i+c] = encodedChannels[Math.round(v*65535)];
+    }
+  }
+}

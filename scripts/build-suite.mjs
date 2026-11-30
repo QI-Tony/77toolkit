@@ -94,9 +94,13 @@ async function createFingerprintedSharedAssets() {
   const assetDirectory = path.join(outputRoot, "assets/shared");
   await mkdir(assetDirectory, { recursive: true });
 
+  const modulePaths = new Map();
   for (const [key, fileName] of Object.entries({
+    "table-diff": "table-diff.mjs",
+    "screenshot-redactor": "screenshot-redactor.mjs",
     utilities: "utilities.mjs",
     researchData: "research-data.mjs",
+    "figure-preview": "figure-preview.mjs",
     research: "research.mjs",
     figureSubmission: "figure-submission.mjs",
     app: "app.js",
@@ -104,14 +108,16 @@ async function createFingerprintedSharedAssets() {
     styles: "styles.css",
   })) {
     let source = await readFile(path.join(sharedSourceRoot, fileName), "utf8");
-    if (key === "research" || key === "figureSubmission") source = source.replace("./research-data.mjs", sharedAssets.researchData);
-    if (key === "app") source = source.replace("./utilities.mjs", sharedAssets.utilities).replace("./research.mjs", sharedAssets.research);
+    for (const [relativeImport, assetPath] of modulePaths) {
+      source = source.replaceAll(relativeImport, assetPath);
+    }
     const extension = path.extname(fileName);
     const baseName = path.basename(fileName, extension);
     const hash = createHash("sha256").update(source).digest("hex").slice(0, 10);
     const fingerprintedName = `${baseName}-${hash}${extension}`;
     await writeFile(path.join(assetDirectory, fingerprintedName), source);
     sharedAssets[key] = `/assets/shared/${fingerprintedName}`;
+    if (extension === ".mjs") modulePaths.set(`"./${fileName}"`, JSON.stringify(sharedAssets[key]));
   }
 }
 

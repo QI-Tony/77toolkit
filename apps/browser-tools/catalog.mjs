@@ -1,4 +1,6 @@
 export const toolCatalog = [
+  {"slug": "screenshot-redactor", "name": "Screenshot Redactor", "category": "Image", "tags": ["Privacy", "Redact", "PNG"], "description": "Cover names, emails and order numbers in a screenshot. Paste, review and export a flattened PNG on your device.", "implementation": "shared"},
+  {"slug": "table-diff", "name": "Spreadsheet Row Comparison", "category": "Web", "tags": ["Excel", "CSV", "Compare"], "description": "Compare two spreadsheet tables by ID to find added rows, removed rows, and changed cells even after reordering.", "implementation": "shared"},
   {"slug": "scientific-palette", "name": "Scientific Palette Studio", "category": "Research", "tags": ["Color vision", "Grayscale", "ggplot2"], "description": "Preview scientific palettes in charts, simulate color vision differences, and export group styles for Python or R.", "implementation": "shared"},
   {"slug": "figure-dpi", "name": "Figure Resolution Checker", "category": "Research", "tags": ["DPI", "Print size", "Raster"], "description": "Calculate effective print DPI and the required pixel width for a journal figure at its placed size.", "implementation": "shared"},
   {"slug": "figure-panels", "name": "Multi-panel Figure Builder", "category": "Research", "tags": ["Panels", "Labels", "PNG"], "description": "Arrange raster subfigures in a labeled grid and export a locally generated PNG.", "implementation": "shared"},
@@ -199,7 +201,7 @@ export const toolCatalog = [
     name: "Image Compressor",
     category: "Image",
     tags: ["Compress", "JPEG", "WebP"],
-    description: "Reduce image file size locally with an adjustable quality setting.",
+    description: "Fit JPEG or WebP under 200 KB, 500 KB or a custom limit, or adjust quality manually.",
     implementation: "shared",
   },
   {

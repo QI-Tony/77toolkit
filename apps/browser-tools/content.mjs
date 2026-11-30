@@ -65,6 +65,52 @@ export const categoryContent = {
 };
 
 export const toolContent = {
+  "table-diff": {
+    "intro": "Compare successive spreadsheet exports when records have moved between rows. Match the two versions using a stable identifier such as an order number, product code, or sample ID.",
+    "steps": [
+      "Paste the earlier and later tables, including the header row from each one.",
+      "Choose tabs for spreadsheet clipboard data or commas for CSV. Select a column with a unique, nonempty value in each record.",
+      "Run the comparison and inspect the change type and the earlier and later values for each modified cell."
+    ],
+    "example": {
+      "input": "Order 001 changes from Packed to Sent, order 002 disappears, and order 004 is added.",
+      "output": "One changed cell, one removed row, and one added row appear even if both exports have been sorted differently."
+    },
+    "howItWorks": "The tool indexes both snapshots by the selected key and matches the remaining fields by header name. It compares cell text exactly. Leading zeros, capitalization and spaces can distinguish two values.",
+    "limitations": [
+      "Both snapshots need the same set of unique headers. A renamed column must be reconciled before comparing.",
+      "Duplicate IDs make matching ambiguous. Resolve the reported row or select another key. The result previews the first 500 differences."
+    ],
+    "faqs": [
+      {
+        "question": "Can I compare spreadsheet formulas?",
+        "answer": "Pasting cells normally supplies their displayed values. Export formula text explicitly if the formulas themselves are what you want to compare."
+      }
+    ]
+  },
+  "screenshot-redactor": {
+    "intro": "Prepare a screenshot for a support ticket while keeping the parts that explain your problem visible. Cover personal details on your own device and export a separate PNG for sharing.",
+    "steps": [
+      "Paste a screenshot, choose a file, or open the fictional order receipt to practice.",
+      "Drag across the full detail, including the ends of the text. Use the coordinate fields for precise placement or keyboard input.",
+      "Review each area and undo the last cover if necessary. Copy or download the finished image."
+    ],
+    "example": {
+      "input": "A receipt with a customer name, email address, order number and total.",
+      "output": "A PNG that shows the total while covering the identifiers you selected."
+    },
+    "howItWorks": "The browser draws the source image onto a canvas and fills the selected rectangles with an opaque color. Export creates a new raster image from the displayed pixels. The original file stays on your device.",
+    "limitations": [
+      "Review the entire screenshot yourself. The tool covers only the regions you mark.",
+      "For animated or multi-page material, export the particular frame or page as an image first."
+    ],
+    "faqs": [
+      {
+        "question": "Can I undo a cover?",
+        "answer": "Use Undo while editing. The exported PNG contains the covered pixels. To change an exported cover, return to the original and make another copy."
+      }
+    ]
+  },
   "scientific-palette": {
     "intro": "Give each experimental group a consistent color and marker across a paper. Try the same grouping in a line or scatter preview before editing the plotting script.",
     "steps": [
@@ -550,7 +596,7 @@ export const toolContent = {
     limitations: ["Compression can introduce blur, ringing, banding, or color shifts.", "A small or already optimized image may become larger after another conversion."],
     faqs: [
       { question: "Which format should I choose?", answer: "WebP often provides smaller web files; JPEG remains widely compatible for photographs. Neither is ideal for every graphic." },
-      { question: "Does quality change image dimensions?", answer: "No. This tool preserves width and height; use Image Resizer to change dimensions." },
+      { question: "Does quality change image dimensions?", answer: "Manual quality preserves dimensions. A target byte limit may require a smaller image; review the proposed size before download." },
     ],
   },
   "image-resizer": {

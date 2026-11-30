@@ -1,4 +1,38 @@
 export const toolEditorial = {
+  "table-diff": {
+    "scenarios": [
+      {
+        "title": "Review an updated manifest",
+        "text": "Use the stable sample identifier to match records across a reordered shipment manifest. Review changed locations and reconcile added or missing samples against the original handoff."
+      }
+    ],
+    "review": "Check which export you placed first. Swapping the two inputs reverses the meaning of additions and removals. Confirm that the workbook has preserved leading zeros before you paste.",
+    "alternative": "Use a database join or scripted comparison when a composite key, numerical tolerance, or repeatable processing of very large extracts is required.",
+    "privacy": "Pasted records and the comparison report stay in the current browser tab. The example contains invented orders and can be used to learn the matching rules before opening business data.",
+    "checklist": [
+      "Verify the identifier is stable in both exports.",
+      "Check unexpected whitespace and date formatting.",
+      "Inspect duplicate identifiers in the source before editing records."
+    ],
+    "relatedGuides": []
+  },
+  "screenshot-redactor": {
+    "scenarios": [
+      {
+        "title": "Share a delivery problem",
+        "text": "Keep the delivery status and error message visible. Cover identifying details in the order summary and check the header and footer for a second copy of the order number."
+      }
+    ],
+    "review": "Open the saved file at its original size. Look for exposed characters at the edges of each rectangle, small account labels, avatars and identifying information in neighboring windows.",
+    "alternative": "If a document contains several pages or selectable text, use the redaction workflow for that document format. This editor produces one screenshot.",
+    "privacy": "The image stays in this tab during editing. Copying sends the finished PNG to your device clipboard, where other applications or clipboard history may retain it.",
+    "checklist": [
+      "Review all four sides of each cover.",
+      "Confirm the context needed to understand the issue is still visible.",
+      "Attach the newly exported file to the ticket."
+    ],
+    "relatedGuides": []
+  },
   "scientific-palette": {
     "scenarios": [
       {
