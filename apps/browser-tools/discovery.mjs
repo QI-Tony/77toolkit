@@ -1,7 +1,10 @@
 import { toolCatalog } from "./catalog.mjs";
 
+export const figureSubmissionPath = "/figure-submission-checklist/";
+export const figureSubmissionTools = ["scientific-palette", "figure-dpi", "figure-panels"];
+
 export const featuredWorkflows = [
-  { slug: "scientific-palette", label: "Choose scientific figure colors", detail: "Preview chart palettes in grayscale and under simulated color vision.", category: "Research" },
+  { slug: "scientific-palette", href: figureSubmissionPath, label: "Prepare a figure for journal submission", detail: "Check palette readability, calculate required pixel width, and copy a submission checklist.", category: "Research" },
   { slug: "json-fix", label: "Fix broken JSON", detail: "Repair copied API data, format it, and review the result.", category: "Developer" },
   { slug: "image-compressor", label: "Make an image smaller", detail: "Adjust JPEG or WebP quality and compare the file size locally.", category: "Image" },
   { slug: "text-clean", label: "Clean copied AI text", detail: "Remove Markdown-style formatting and keep readable paragraphs.", category: "Text" },

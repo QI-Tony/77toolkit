@@ -7,15 +7,18 @@ import { toolCatalog } from "../apps/browser-tools/catalog.mjs";
 import { categoryContent, toolContent } from "../apps/browser-tools/content.mjs";
 import { toolEditorial } from "../apps/browser-tools/editorial.mjs";
 import { assertAdFreeOutput } from "./validate-ad-free.mjs";
-import { featuredGuideSlugs, getRelatedTools } from "../apps/browser-tools/discovery.mjs";
+import { featuredGuideSlugs, figureSubmissionPath, figureSubmissionTools, getRelatedTools } from "../apps/browser-tools/discovery.mjs";
 import { applyPageMetadata, getToolMetadata } from "../apps/browser-tools/seo.mjs";
 import { assertSearchOutput } from "./validate-search.mjs";
 import { guideCatalog } from "../apps/browser-tools/guides.mjs";
+import { createFigureSubmissionPage } from "./figure-submission.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outputRoot = path.join(repositoryRoot, "dist");
 const sharedSourceRoot = path.join(repositoryRoot, "apps/browser-tools/shared");
 const siteUpdated = "2026-09-21";
+const figureSubmissionSlug = figureSubmissionPath.slice(1, -1);
+const figureSubmissionTitle = "Journal Figure Submission Checklist";
 
 const sharedAssets = {
   app: "/tools/_shared/app.js",
@@ -95,12 +98,13 @@ async function createFingerprintedSharedAssets() {
     utilities: "utilities.mjs",
     researchData: "research-data.mjs",
     research: "research.mjs",
+    figureSubmission: "figure-submission.mjs",
     app: "app.js",
     content: "content.css",
     styles: "styles.css",
   })) {
     let source = await readFile(path.join(sharedSourceRoot, fileName), "utf8");
-    if (key === "research") source = source.replace("./research-data.mjs", sharedAssets.researchData);
+    if (key === "research" || key === "figureSubmission") source = source.replace("./research-data.mjs", sharedAssets.researchData);
     if (key === "app") source = source.replace("./utilities.mjs", sharedAssets.utilities).replace("./research.mjs", sharedAssets.research);
     const extension = path.extname(fileName);
     const baseName = path.basename(fileName, extension);
@@ -390,12 +394,13 @@ function createCategoryPage(categoryName) {
     .join("");
   const principles = category.principles.map((principle) => `<li>${escapeHtml(principle)}</li>`).join("");
   const copy = category.intro.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join("");
+  const workflow = categoryName === "Research" ? `<p><a href="${figureSubmissionPath}">${figureSubmissionTitle}</a></p>` : "";
 
   return createStaticPage({
     slug: category.slug,
     title: category.title,
     description: category.description,
-    body: `<section class="category-intro"><header class="static-hero"><p class="static-eyebrow">${tools.length} focused utilities</p><h1>${escapeHtml(category.title)}</h1><p>${escapeHtml(category.description)}</p></header><aside class="category-principles"><h2>Collection principles</h2><ul>${principles}</ul></aside></section><div class="category-copy">${copy}</div><section class="category-tool-grid" aria-label="${escapeHtml(category.title)}">${cards}</section>`,
+    body: `<section class="category-intro"><header class="static-hero"><p class="static-eyebrow">${tools.length} focused utilities</p><h1>${escapeHtml(category.title)}</h1><p>${escapeHtml(category.description)}</p></header><aside class="category-principles"><h2>Collection principles</h2><ul>${principles}</ul></aside></section><div class="category-copy">${copy}${workflow}</div><section class="category-tool-grid" aria-label="${escapeHtml(category.title)}">${cards}</section>`,
   });
 }
 
@@ -405,7 +410,7 @@ function createSiteMapPage() {
       const tools = toolCatalog
         .filter((tool) => tool.category === categoryName)
         .map((tool) => `<li><a href="/tools/${escapeHtml(tool.slug)}/">${escapeHtml(tool.name)}</a><span>${escapeHtml(tool.description)}</span></li>`)
-        .join("");
+        .join("") + (categoryName === "Research" ? `<li><a href="${figureSubmissionPath}">${figureSubmissionTitle}</a></li>` : "");
       return `<section class="site-map-section"><h2><a href="/${escapeHtml(category.slug)}/">${escapeHtml(category.title)}</a></h2><ul>${tools}</ul></section>`;
     })
     .join("");
@@ -597,7 +602,8 @@ function injectExistingToolContent(html, tool) {
 }
 
 function createRelatedTools(tool) {
-  return `<section class="next-tools" aria-labelledby="next-tools-title"><h2 id="next-tools-title">Continue your work</h2><p>Choose a related tool for the next step. Each opens with a fresh workspace.</p><div class="next-tools-grid">${getRelatedTools(tool.slug).map((candidate) => `<a href="/tools/${escapeHtml(candidate.slug)}/"><strong>${escapeHtml(candidate.name)} <span aria-hidden="true">→</span></strong><span>${escapeHtml(candidate.description)}</span></a>`).join("")}</div></section>`;
+  const workflow = figureSubmissionTools.includes(tool.slug) ? `<p><a href="${figureSubmissionPath}">${figureSubmissionTitle}</a></p>` : "";
+  return `<section class="next-tools" aria-labelledby="next-tools-title"><h2 id="next-tools-title">Continue your work</h2><p>Choose a related tool for the next step. Each opens with a fresh workspace.</p><div class="next-tools-grid">${getRelatedTools(tool.slug).map((candidate) => `<a href="/tools/${escapeHtml(candidate.slug)}/"><strong>${escapeHtml(candidate.name)} <span aria-hidden="true">→</span></strong><span>${escapeHtml(candidate.description)}</span></a>`).join("")}</div>${workflow}</section>`;
 }
 
 function createToolPage(tool) {
@@ -690,8 +696,16 @@ for (const categoryName of Object.keys(categoryContent)) {
   await writeFile(path.join(categoryDirectory, "index.html"), createCategoryPage(categoryName));
 }
 
-const trustPages = createTrustPages();
-for (const [slug, html] of Object.entries(trustPages)) {
+const staticPages = {
+  ...createTrustPages(),
+  [figureSubmissionSlug]: createStaticPage({
+    slug: figureSubmissionSlug,
+    title: figureSubmissionTitle,
+    description: "Check scientific figure colors, calculate pixel width from journal DPI and print size, and copy a final figure submission checklist.",
+    body: createFigureSubmissionPage(sharedAssets.figureSubmission),
+  }),
+};
+for (const [slug, html] of Object.entries(staticPages)) {
   const pageDirectory = path.join(outputRoot, slug);
   await mkdir(pageDirectory, { recursive: true });
   await writeFile(path.join(pageDirectory, "index.html"), html);
@@ -723,7 +737,7 @@ await writeFile(
   [
     ...toolCatalog.map((tool) => `/tools/${tool.slug} /tools/${tool.slug}/ 301`),
     ...Object.values(categoryContent).map((category) => `/${category.slug} /${category.slug}/ 301`),
-    ...Object.keys(trustPages).map((slug) => `/${slug} /${slug}/ 301`),
+    ...Object.keys(staticPages).map((slug) => `/${slug} /${slug}/ 301`),
     "/guides /guides/ 301",
     ...guideCatalog.map((guide) => `/guides/${guide.slug} /guides/${guide.slug}/ 301`),
     "",
@@ -733,7 +747,7 @@ await writeFile(
 const sitemapPaths = [
   "/",
   ...Object.values(categoryContent).map((category) => `/${category.slug}/`),
-  ...Object.keys(trustPages).map((slug) => `/${slug}/`),
+  ...Object.keys(staticPages).map((slug) => `/${slug}/`),
   "/guides/",
   ...guideCatalog.map((guide) => `/guides/${guide.slug}/`),
   ...toolCatalog.map((tool) => `/tools/${tool.slug}/`),
@@ -743,7 +757,7 @@ await writeFile(
   path.join(outputRoot, "sitemap.xml"),
   `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${sitemapPaths.map((sitePath) => `  <url><loc>https://77toolkit.com${sitePath}</loc><lastmod>${guideCatalog.find((guide) => sitePath === `/guides/${guide.slug}/`)?.updated || siteUpdated}</lastmod></url>`).join("\n")}
+${sitemapPaths.map((sitePath) => `  <url><loc>https://77toolkit.com${sitePath}</loc><lastmod>${sitePath === figureSubmissionPath ? "2026-11-12" : guideCatalog.find((guide) => sitePath === `/guides/${guide.slug}/`)?.updated || siteUpdated}</lastmod></url>`).join("\n")}
 </urlset>
 `,
 );
