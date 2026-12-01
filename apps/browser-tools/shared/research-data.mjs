@@ -51,7 +51,8 @@ export function randomizeSamples(ids, groups, seed) {
   });
 }
 
-export function inspectCsv(rows, { id, group, numeric }) {
+export function inspectCsv(rows, { id, group, numeric, missing = ["NA","N/A","NULL"] }) {
+  const missingValues = new Set(missing.map(value => value.trim().toLowerCase()));
   const [header, ...records] = rows;
   if (!header || !records.length) throw new Error("Provide a header and at least one record.");
   const names = header.map((name) => name.trim());
@@ -65,7 +66,7 @@ export function inspectCsv(rows, { id, group, numeric }) {
     if (row.length !== names.length) issues.push(`Record ${record}: expected ${names.length} fields, found ${row.length}.`);
     names.forEach((name,column) => {
       const value = row[column]?.trim() || "";
-      if (!value || /^(na|n\/a|null)$/i.test(value)) {
+      if (!value || missingValues.has(value.toLowerCase())) {
         issues.push(`Record ${record}, ${name}: missing value.`);
         return;
       }
@@ -107,22 +108,24 @@ function splitBibtex(text) {
     const key = special ? "" : body.split(",")[0].trim();
     if (!special && (!body.includes(",") || !key)) throw new Error("A BibTeX entry is missing its citation key.");
     const doi = /,\s*doi\s*=\s*(?:\{([^}]+)\}|"([^"]+)")/i.exec(body);
-    records.push({ raw: rest.slice(0,end+1), key, special, doi: doi?.[1] || doi?.[2], year: /,\s*(?:year|date)\s*=\s*[{" ]*\d{4}/i.test(body) });
+    records.push({ offset: cursor, raw: rest.slice(0,end+1), key, special, doi: doi?.[1] || doi?.[2], year: /,\s*(?:year|date)\s*=\s*[{" ]*\d{4}/i.test(body) });
     cursor += end + 1;
   }
   return records;
 }
 
-export function cleanReferences(text, format, deduplicate) {
-  const source = text.replace(/^\uFEFF/,"").trim();
+export function cleanReferences(text, format, deduplicate, choices = new Map()) {
+  const source = text.trim();
+  const sourceStart = text.length - text.trimStart().length;
   if (!source) throw new Error("Paste a bibliography first.");
   const records = format === "bib" ? splitBibtex(source) : source.split(/(?<=^ER {2}-[^\r\n]*)\r?\n\s*/m).filter(Boolean).map((raw) => {
     if (!/^TY {2}-/m.test(raw) || !/^ER {2}-\s*$/m.test(raw) || [...raw.matchAll(/^TY {2}-/gm)].length !== 1) throw new Error("Each RIS record must start with TY and end with ER.");
     return { raw, doi: /^DO {2}-\s*(.+)$/m.exec(raw)?.[1], year: /^(?:PY|Y1|DA) {2}-\s*\d{4}/m.test(raw) };
   });
-  const dois = new Map(), keys = new Map(), issues = [], output = [];
+  const dois = new Map(), keys = new Map(), issues = [];
+  const keep = new Set();
   records.forEach((record,i) => {
-    if (record.special) { output.push(record.raw); return; }
+    if (record.special) { keep.add(i+1); return; }
     const number = i + 1;
     const doi = record.doi?.trim().replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i,"").toLowerCase();
     if (!record.year) issues.push(`Record ${number}: missing or unrecognized year.`);
@@ -130,15 +133,23 @@ export function cleanReferences(text, format, deduplicate) {
       if (keys.has(record.key)) issues.push(`Record ${number}: citation key "${record.key}" conflicts with record ${keys.get(record.key)}.`);
       else keys.set(record.key,number);
     }
-    if (doi && dois.has(doi)) {
-      issues.push(`Record ${number}: duplicate DOI (record ${dois.get(doi)}).`);
-      if (deduplicate) return;
-    }
-    if (doi) dois.set(doi,number);
-    output.push(record.raw);
+    if (!doi) { keep.add(number); return; }
+    if (!dois.has(doi)) dois.set(doi,[]);
+    const group = dois.get(doi);
+    if (group.length) issues.push(`Record ${number}: duplicate DOI (record ${group[0].number}).`);
+    group.push({number, raw:record.raw});
   });
   // Keep the original BibTeX verbatim for diagnostics, including comments and macros.
-  return { issues, text: deduplicate ? output.join("\n\n") + "\n" : text, removed: records.length - output.length };
+  const duplicates = new Map([...dois].filter(([,group]) => group.length > 1));
+  for (const [doi,group] of dois) keep.add(group.find(row => row.number === choices.get(doi))?.number ?? group[0].number);
+  let cursor = 0, result = "";
+  if (deduplicate) for (const [i,record] of records.entries()) {
+    const start = record.offset === undefined ? text.indexOf(record.raw,cursor) : sourceStart + record.offset;
+    result += text.slice(cursor,start);
+    if (keep.has(i+1)) result += record.raw;
+    cursor = start + record.raw.length;
+  }
+  return {issues, duplicates, text:deduplicate ? result + text.slice(cursor) : text, removed:deduplicate ? records.length-keep.size : 0};
 }
 
 const linearChannels = Array.from({length: 256}, (_, channel) => {

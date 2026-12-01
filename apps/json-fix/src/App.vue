@@ -112,8 +112,24 @@ function repairAndFormat() {
 
   try {
     const repaired = jsonrepair(input.value)
-    const parsed = JSON.parse(repaired)
-    output.value = JSON.stringify(parsed, null, 2)
+    JSON.parse(repaired)
+    // Format the validated tokens directly so numeric IDs retain every digit.
+    const tokens = repaired.match(/"(?:\\.|[^"\\])*"|[^\s{}\[\],:"]+|[{}\[\],:]/g) || []
+    let depth = 0
+    output.value = tokens.map((token, index) => {
+      const newline = () => '\n' + '  '.repeat(depth)
+      if (token === '{' || token === '[') {
+        depth++
+        return token + (['}', ']'].includes(tokens[index + 1]) ? '' : newline())
+      }
+      if (token === '}' || token === ']') {
+        depth--
+        return (['{', '['].includes(tokens[index - 1]) ? '' : newline()) + token
+      }
+      if (token === ',') return ',' + newline()
+      if (token === ':') return ': '
+      return token
+    }).join('')
     successMessage.value = t.value.repairSuccess
   } catch (error) {
     output.value = ''

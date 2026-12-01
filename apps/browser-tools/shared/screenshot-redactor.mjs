@@ -26,6 +26,8 @@ export function renderRedactor({ root, decodeImage, canvasBlob, downloadBlob, se
     <details id="shot-coordinates"><summary>Add a cover by pixel coordinates</summary>
     <div class="control-grid">${["Left","Top","Width","Height"].map(name => `<label class="field"><span>${name} (px)</span><input type="number" min="${name === "Width" || name === "Height" ? 1 : 0}" step="1" id="shot-${name}"></label>`).join("")}</div>
     <button class="button" id="shot-add">Add cover</button></details>
+    <label>Applied covers <select id="shot-list"></select></label>
+    <button class="button" id="shot-edit">Load coordinates</button><button class="button" id="shot-remove">Remove selected</button>
     <div class="toolbar"><button class="button" id="shot-undo" disabled>Undo last cover</button>
     <button class="button" id="shot-copy" disabled>Copy PNG</button><button class="button button-primary" id="shot-save" disabled>Download PNG</button></div>
     <p id="tool-status" class="status-message" role="status"></p></section>`;
@@ -36,6 +38,22 @@ export function renderRedactor({ root, decodeImage, canvasBlob, downloadBlob, se
   let covers = [];
   let drag = null;
   let version = 0;
+  let editing = -1;
+  function listCovers() {
+    editing = -1;
+    el("add").textContent = "Add cover";
+    el("list").replaceChildren(...covers.map(([x,y,w,h],i) => new Option(`Cover ${i+1} · ${x}, ${y} · ${w} × ${h}`,i)));
+    el("remove").disabled = el("edit").disabled = !covers.length;
+  }
+  el("edit").onclick = () => {
+    editing = el("list").selectedIndex;
+    ["Left","Top","Width","Height"].forEach((name,i) => { el(name).value = covers[editing][i]; });
+    el("coordinates").open = true;
+    el("add").textContent = "Update selected cover";
+    el("Left").focus();
+  };
+  el("list").onchange = () => { editing=-1; el("add").textContent="Add cover"; };
+  el("remove").onclick = () => { covers.splice(el("list").selectedIndex,1); listCovers(); draw(); };
 
   function rectangle(start, end) {
     const x = Math.floor(Math.min(start.x, end.x)), y = Math.floor(Math.min(start.y, end.y));
@@ -59,6 +77,7 @@ export function renderRedactor({ root, decodeImage, canvasBlob, downloadBlob, se
     source?.close?.();
     source = null;
     covers = [];
+    listCovers();
     drag = null;
     canvas.width = canvas.height = 1;
     draw();
@@ -110,6 +129,7 @@ export function renderRedactor({ root, decodeImage, canvasBlob, downloadBlob, se
     const box = rectangle(drag.start, point(event));
     drag = null;
     if (box[2] && box[3]) covers.push(box);
+    listCovers();
     draw();
     setStatus(`${covers.length} cover(s) applied. Review all details before export.`);
   };
@@ -123,11 +143,11 @@ export function renderRedactor({ root, decodeImage, canvasBlob, downloadBlob, se
       setStatus("Enter a rectangle in whole pixels inside the screenshot.", "error");
       return;
     }
-    covers.push(box);
-    draw();
+    if (editing >= 0) covers[editing] = box; else covers.push(box);
+    listCovers(); draw();
     setStatus(`${covers.length} cover(s) applied.`);
   };
-  el("undo").onclick = () => { covers.pop(); draw(); setStatus(`${covers.length} cover(s) remain.`); };
+  el("undo").onclick = () => { covers.pop(); listCovers(); draw(); setStatus(`${covers.length} cover(s) remain.`); };
   el("save").onclick = async () => {
     try { downloadBlob(await canvasBlob(canvas, "image/png"), "redacted-screenshot.png"); }
     catch (error) { setStatus(error.message, "error"); }
@@ -138,6 +158,6 @@ export function renderRedactor({ root, decodeImage, canvasBlob, downloadBlob, se
       setStatus("Redacted PNG copied.", "success");
     } catch { setStatus("Image copy is unavailable here. Use Download PNG.", "error"); }
   };
-  draw();
+  listCovers(); draw();
   if (location.hash === "#example") sample();
 }

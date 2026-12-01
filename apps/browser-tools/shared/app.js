@@ -1,3 +1,4 @@
+import { jpegReport } from "./jpeg-metadata.mjs";
 import { addFigurePreview } from "./figure-preview.mjs";
 import { renderTableDiff } from "./table-diff.mjs";
 import { renderRedactor } from "./screenshot-redactor.mjs";
@@ -108,7 +109,7 @@ function renderJsonDiff() {
         compare(
           Object.hasOwn(left, key) ? left[key] : missing,
           Object.hasOwn(right, key) ? right[key] : missing,
-          `${path}.${key}`,
+          /^[A-Za-z_$][\w$]*$/.test(key) ? `${path}.${key}` : `${path}[${JSON.stringify(key)}]`,
         ),
       );
     }
@@ -193,6 +194,7 @@ function renderTimestamp() {
       <div class="panel-heading"><div><h2>Convert a value</h2><p>Numbers are detected as seconds or milliseconds automatically.</p></div></div>
       <div class="control-grid">
         <label class="field" style="grid-column: span 2"><span>Timestamp, ISO date, or date text</span><input id="timestamp-input" type="text" placeholder="1721044800"></label>
+        <label class="field">Numeric unit<select id="timestamp-unit"><option value="auto">Automatic</option><option>seconds</option><option>milliseconds</option></select></label>
         <label class="field" style="grid-column: span 2"><span>Local date and time</span><input id="datetime-input" type="datetime-local" step="1"></label>
       </div>
       <div class="toolbar">
@@ -222,6 +224,7 @@ function renderTimestamp() {
 
   function showDate(date) {
     if (Number.isNaN(date.getTime())) {
+      for (const key of ["seconds","milliseconds","iso","local"]) byId("result-"+key).value = "";
       setStatus("Enter a valid timestamp or date.", "error");
       return;
     }
@@ -232,12 +235,16 @@ function renderTimestamp() {
     setStatus("Time converted using your device timezone.", "success");
   }
 
+  let detectedUnit = "";
   function parseInput() {
+    detectedUnit = "";
     const value = byId("timestamp-input").value.trim();
     if (!value) return new Date(Number.NaN);
     if (/^-?\d+(\.\d+)?$/.test(value)) {
       const number = Number(value);
-      return new Date(Math.abs(number) < 100_000_000_000 ? number * 1000 : number);
+      const mode = byId("timestamp-unit").value;
+      detectedUnit = mode === "auto" ? (Math.abs(number) < 100_000_000_000 ? "seconds" : "milliseconds") : mode;
+      return new Date(detectedUnit === "seconds" ? number * 1000 : number);
     }
     return new Date(value);
   }
@@ -245,11 +252,13 @@ function renderTimestamp() {
   updateNow();
   const clock = setInterval(updateNow, 1000);
   window.addEventListener("pagehide", () => clearInterval(clock), { once: true });
-  byId("convert-timestamp").addEventListener("click", () => showDate(parseInput()));
+  const convertTimestamp = () => { const date = parseInput(); showDate(date); if (detectedUnit && Number.isFinite(date.getTime())) setStatus("Input interpreted as " + detectedUnit + ".", "success"); };
+  byId("convert-timestamp").addEventListener("click", convertTimestamp);
+  byId("timestamp-unit").onchange = convertTimestamp;
   byId("convert-date").addEventListener("click", () => showDate(new Date(byId("datetime-input").value)));
   byId("use-now").addEventListener("click", () => {
     const now = new Date();
-    byId("timestamp-input").value = String(Math.floor(now.getTime() / 1000));
+    byId("timestamp-input").value = String(byId("timestamp-unit").value === "milliseconds" ? now.getTime() : Math.floor(now.getTime() / 1000));
     showDate(now);
   });
   byId("copy-iso").addEventListener("click", () => copyText(byId("result-iso").value));
@@ -293,10 +302,14 @@ function renderJwt() {
       byId("jwt-header").textContent = JSON.stringify(header, null, 2);
       byId("jwt-payload").textContent = JSON.stringify(payload, null, 2);
       let message = "Decoded only — the signature has not been verified.";
-      if (typeof payload.exp === "number") {
-        const expired = payload.exp * 1000 < Date.now();
-        message += ` Token ${expired ? "expired" : "expires"} at ${new Date(payload.exp * 1000).toLocaleString()}.`;
+      for (const key of ["iat","nbf","exp"]) {
+        const date = new Date(typeof payload?.[key] === "number" ? payload[key] * 1000 : NaN);
+        const label = {iat:"Issued", nbf:"Valid from", exp:"Expires"}[key];
+        message += typeof payload?.[key] === "number" && Number.isFinite(date.getTime())
+          ? ` ${label}: ${date.toISOString()} (${date.toLocaleString()}).` : ` ${label}: missing or invalid.`;
+        if (key === "nbf" && typeof payload?.nbf === "number" && date > new Date()) message += " Not yet active.";
       }
+      if (typeof payload?.exp === "number" && Number.isFinite(new Date(payload.exp * 1000).getTime()) && payload.exp * 1000 <= Date.now()) message += " Token expired.";
       setStatus(message, "success");
     } catch (error) {
       byId("jwt-header").textContent = "—";
@@ -332,12 +345,17 @@ function renderBase64() {
         <button class="button button-primary" id="decode-base64" type="button">← Decode</button>
         <label class="check-row"><input id="url-safe" type="checkbox"> URL-safe Base64</label>
         <button class="button" id="copy-base64" type="button">Copy Base64</button>
-        <button class="button" id="base64-clear" type="button">Clear</button>
+        <button class="button" id="binary-save" disabled>Download decoded bytes</button><button class="button" id="base64-clear" type="button">Clear</button>
       </div>
       <p class="status-message" id="tool-status" aria-live="polite"></p>
     </section>`;
 
+  let binaryResult;
+  const clearBytes = () => { binaryResult = null; byId("binary-save").disabled = true; };
+  byId("base64-input").oninput = clearBytes;
+  byId("binary-save").onclick = () => { if (binaryResult) downloadBlob(binaryResult, "decoded.bin"); };
   function encode() {
+    clearBytes();
     const bytes = new TextEncoder().encode(byId("plain-input").value);
     let binary = "";
     const chunk = 8192;
@@ -351,15 +369,19 @@ function renderBase64() {
   }
 
   function decode() {
+    clearBytes();
+    byId("plain-input").value = "";
     try {
       let value = byId("base64-input").value.trim().replace(/\s/g, "");
       value = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
       const binary = atob(value);
       const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+      binaryResult = new Blob([bytes]);
+      byId("binary-save").disabled = false;
       byId("plain-input").value = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       setStatus(`Decoded ${bytes.length.toLocaleString()} bytes as UTF-8.`, "success");
     } catch (error) {
-      setStatus(`Invalid Base64 or UTF-8 data: ${error.message}`, "error");
+      setStatus(binaryResult ? `Decoded ${binaryResult.size} binary bytes. Download the file to use them.` : `Invalid Base64: ${error.message}`, binaryResult ? "info" : "error");
     }
   }
 
@@ -367,6 +389,7 @@ function renderBase64() {
   byId("decode-base64").addEventListener("click", decode);
   byId("copy-base64").addEventListener("click", () => copyText(byId("base64-input").value));
   byId("base64-clear").addEventListener("click", () => {
+    clearBytes();
     byId("plain-input").value = "";
     byId("base64-input").value = "";
     setStatus("");
@@ -381,10 +404,10 @@ function renderRegex() {
         <label class="field" style="grid-column: span 3"><span>Pattern (without / delimiters)</span><input id="regex-pattern" type="text" value="\\btool\\w*" spellcheck="false"></label>
         <label class="field"><span>Flags</span><input id="regex-flags" type="text" value="gi" maxlength="8" spellcheck="false"></label>
       </div>
-      <label class="field" style="margin-top: 14px"><span>Test text</span><textarea id="regex-text">77 Toolkit collects useful tools. Each tool runs locally in your browser.</textarea></label>
+      <label class="field" style="margin-top: 14px"><span>Test text</span><textarea id="regex-text" spellcheck="false">77 Toolkit collects useful tools. Each tool runs locally in your browser.</textarea></label>
       <div class="toolbar">
         <button class="button button-primary" id="run-regex" type="button">Run test</button>
-        <button class="button" id="regex-clear" type="button">Clear</button>
+        <button class="button" id="regex-cancel" disabled>Cancel</button><button class="button" id="regex-clear" type="button">Clear</button>
       </div>
       <p class="status-message" id="tool-status" aria-live="polite"></p>
     </section>
@@ -394,54 +417,79 @@ function renderRegex() {
       <div id="regex-results" style="margin-top: 14px"></div>
     </section>`;
 
+  let worker;
+  function cancel() {
+    worker?.terminate();
+    worker = null;
+    byId("regex-cancel").disabled = true;
+    byId("regex-preview").replaceChildren();
+    byId("regex-results").replaceChildren();
+    byId("regex-summary").textContent = "Run the test to inspect matches.";
+    setStatus("");
+  }
+  byId("regex-cancel").onclick = cancel;
+  for (const id of ["regex-pattern","regex-text","regex-flags"]) byId(id).oninput = cancel;
   function run() {
+    cancel();
     const pattern = byId("regex-pattern").value;
     const source = byId("regex-text").value;
     try {
       if (!pattern) throw new Error("Pattern cannot be empty.");
       const requestedFlags = [...new Set(byId("regex-flags").value.trim())].join("");
       const flags = requestedFlags.includes("g") ? requestedFlags : `${requestedFlags}g`;
-      const expression = new RegExp(pattern, flags);
-      const matches = [...source.matchAll(expression)].slice(0, 500);
-      const preview = byId("regex-preview");
-      preview.replaceChildren();
-      let cursor = 0;
-      for (const match of matches) {
-        preview.append(document.createTextNode(source.slice(cursor, match.index)));
-        const mark = document.createElement("mark");
-        mark.textContent = match[0] || "​";
-        preview.append(mark);
-        cursor = match.index + match[0].length;
-      }
-      preview.append(document.createTextNode(source.slice(cursor)));
-      if (!source) preview.textContent = "Paste text above to test the expression.";
+      const task = new Worker(new URL("./regex-worker.mjs", import.meta.url), {type:"module"});
+      worker = task;
+      byId("regex-cancel").disabled = false;
+      task.onerror = () => { if (worker === task) { cancel(); setStatus("Could not run the expression.", "error"); } };
+      task.onmessage = ({data}) => {
+        if (worker !== task) return;
+        cancel();
+        if (data.error) { setStatus(data.error, "error"); return; }
+        const {matches,truncated} = data;
+        const preview = byId("regex-preview");
+        preview.replaceChildren();
+        const previewEnd = Math.min(source.length,12000);
+        let cursor = 0;
+        for (const match of matches) {
+          if (match.index >= previewEnd) break;
+          preview.append(document.createTextNode(source.slice(cursor, match.index)));
+          const mark = document.createElement("mark");
+          mark.textContent = match[0].slice(0,previewEnd-match.index) || "​";
+          preview.append(mark);
+          cursor = match.index + match[0].length;
+        }
+        preview.append(document.createTextNode(source.slice(cursor,previewEnd)));
+        if (source.length > previewEnd) preview.append("… (preview limited to 12,000 characters)");
+        if (!source) preview.textContent = "Paste text above to test the expression.";
 
-      const results = byId("regex-results");
-      results.replaceChildren();
-      if (matches.length) {
-        const wrapper = document.createElement("div");
-        wrapper.className = "result-table-wrap";
-        const table = document.createElement("table");
-        table.className = "result-table";
-        table.innerHTML = "<thead><tr><th>#</th><th>Match</th><th>Index</th><th>Capture groups</th></tr></thead>";
-        const body = document.createElement("tbody");
-        matches.forEach((match, index) => {
-          const row = document.createElement("tr");
-          [index + 1, match[0] || "(empty)", match.index, match.slice(1).join(" · ") || "—"].forEach((value) => {
-            const cell = document.createElement("td");
-            cell.textContent = value;
-            row.append(cell);
+        const results = byId("regex-results");
+        results.replaceChildren();
+        if (matches.length) {
+          const wrapper = document.createElement("div");
+          wrapper.className = "result-table-wrap";
+          const table = document.createElement("table");
+          table.className = "result-table";
+          table.innerHTML = "<thead><tr><th>#</th><th>Match</th><th>Index</th><th>Capture groups</th></tr></thead>";
+          const body = document.createElement("tbody");
+          matches.forEach((match, index) => {
+            const row = document.createElement("tr");
+            [index + 1, match[0] || "(empty)", match.index, match.slice(1).join(" · ") || "—"].forEach((value) => {
+              const cell = document.createElement("td");
+              cell.textContent = value;
+              row.append(cell);
+            });
+            body.append(row);
           });
-          body.append(row);
-        });
-        table.append(body);
-        wrapper.append(table);
-        results.append(wrapper);
-      } else {
-        results.append(renderEmpty("No matches found."));
-      }
-      byId("regex-summary").textContent = `${matches.length} match${matches.length === 1 ? "" : "es"}${matches.length === 500 ? " (first 500 shown)" : ""}.`;
-      setStatus("Expression is valid.", "success");
+          table.append(body);
+          wrapper.append(table);
+          results.append(wrapper);
+        } else {
+          results.append(renderEmpty("No matches found."));
+        }
+        byId("regex-summary").textContent = `${matches.length} match${matches.length === 1 ? "" : "es"}${truncated ? " (first 500 shown)" : ""}.`;
+        setStatus("Expression is valid.", "success");
+      };
+      task.postMessage({pattern,flags,source});
     } catch (error) {
       setStatus(`Regular expression error: ${error.message}`, "error");
     }
@@ -449,6 +497,7 @@ function renderRegex() {
 
   byId("run-regex").addEventListener("click", run);
   byId("regex-clear").addEventListener("click", () => {
+    cancel();
     byId("regex-pattern").value = "";
     byId("regex-text").value = "";
     byId("regex-preview").textContent = "";
@@ -500,9 +549,10 @@ function renderUuid() {
   byId("copy-uuids").addEventListener("click", () => copyText(byId("uuid-output").value));
   byId("validate-uuid").addEventListener("click", () => {
     const value = byId("uuid-validate-input").value.trim();
-    const match = value.match(/^[0-9a-f]{8}-[0-9a-f]{4}-([1-8])[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    const canonical = /^[0-9a-f]{32}$/i.test(value) ? value.replace(/^(........)(....)(....)(....)(............)$/, "$1-$2-$3-$4-$5") : value;
+    const match = canonical.match(/^[0-9a-f]{8}-[0-9a-f]{4}-([1-8])[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
     const status = byId("uuid-validation");
-    status.textContent = match ? `Valid RFC 9562 UUID, version ${match[1]}.` : "Not a valid canonical UUID.";
+    status.textContent = match ? `Valid ${value === canonical ? "canonical" : "compact"} UUID, version ${match[1]}. Canonical: ${canonical.toLowerCase()}` : "Not a valid canonical UUID.";
     status.dataset.type = match ? "success" : "error";
   });
   generate();
@@ -524,19 +574,35 @@ function renderHash() {
       <p class="status-message" id="tool-status" aria-live="polite"></p>
     </section>
     <section class="tool-panel panel-divider">
-      <label class="field"><span>Hex digest</span><textarea class="compact-output" id="hash-output" readonly spellcheck="false"></textarea></label>
+      <label class="field"><span>Expected hex digest (optional)</span><input id="hash-expected"></label><p id="hash-check" role="status"></p><label class="field"><span>Hex digest</span><textarea class="compact-output" id="hash-output" readonly spellcheck="false"></textarea></label>
     </section>`;
 
+  let revision = 0;
+  function checkDigest() {
+    const expected = byId("hash-expected").value.trim().toLowerCase();
+    const hex = byId("hash-output").value;
+    const length = Number(byId("hash-algorithm").value.split("-")[1]) / 4;
+    let report = "";
+    if (expected && (!/^[a-f0-9]+$/.test(expected) || expected.length !== length)) report = `Expected ${length} hexadecimal digits.`;
+    else if (expected && hex) report = expected === hex ? "Digests match." : "Digests differ.";
+    byId("hash-check").textContent = report;
+  }
+  byId("hash-expected").oninput = checkDigest;
+  for (const id of ["hash-text","hash-file","hash-algorithm"]) byId(id).oninput = () => { revision++; byId("hash-output").value = ""; setStatus(""); checkDigest(); };
   byId("calculate-hash").addEventListener("click", async () => {
+    const request = ++revision;
     try {
       const file = byId("hash-file").files[0];
       const data = file ? await file.arrayBuffer() : new TextEncoder().encode(byId("hash-text").value);
       const algorithm = byId("hash-algorithm").value;
       const digest = await crypto.subtle.digest(algorithm, data);
       const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      if (request !== revision) return;
       byId("hash-output").value = hex;
+      checkDigest();
       setStatus(`${algorithm} calculated for ${file ? `${file.name} (${formatBytes(file.size)})` : `${data.byteLength.toLocaleString()} UTF-8 bytes`}.`, "success");
     } catch (error) {
+      if (request !== revision) return;
       setStatus(`Could not calculate hash: ${error.message}`, "error");
     }
   });
@@ -564,10 +630,19 @@ function renderTextDiff() {
     </section>`;
 
   function createDiff(left, right, normalize) {
+    let prefix = 0, suffix = 0;
+    const common = Math.min(left.length,right.length);
+    while (prefix < common && normalize(left[prefix]) === normalize(right[prefix])) prefix++;
+    while (suffix < common - prefix && normalize(left[left.length-1-suffix]) === normalize(right[right.length-1-suffix])) suffix++;
+    const same = (a,b) => ({type:"same",left:left[a],right:right[b],leftNumber:a+1,rightNumber:b+1});
+    const leading = Array.from({length:prefix}, (_,i) => same(i,i));
+    const trailing = Array.from({length:suffix}, (_,i) => same(left.length-suffix+i,right.length-suffix+i));
+    left = left.slice(prefix,left.length-suffix);
+    right = right.slice(prefix,right.length-suffix);
     const leftComparable = left.map(normalize);
     const rightComparable = right.map(normalize);
     if (left.length * right.length > 2_000_000) {
-      throw new Error("This comparison is too large. Keep the combined text below roughly 1,400 lines.");
+      throw new Error("The changed region is too large to compare. Split it into smaller sections.");
     }
     const rows = Array.from({ length: left.length + 1 }, () => new Uint32Array(right.length + 1));
     for (let i = left.length - 1; i >= 0; i -= 1) {
@@ -591,7 +666,8 @@ function renderTextDiff() {
         i += 1;
       }
     }
-    return result;
+    for (const row of result) { if (row.leftNumber) row.leftNumber += prefix; if (row.rightNumber) row.rightNumber += prefix; }
+    return leading.concat(result,trailing);
   }
 
   function run() {
@@ -665,6 +741,7 @@ function renderCaseConverter() {
 
   function words(value) {
     return value
+      .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1 $2")
       .replace(/([\p{Ll}\d])([\p{Lu}])/gu, "$1 $2")
       .replace(/[^\p{L}\p{N}]+/gu, " ")
       .trim()
@@ -709,7 +786,7 @@ function renderLineProcessor() {
       <div class="panel-heading"><div><h2>Process a list of lines</h2><p>Choose one operation at a time, then chain operations by using the result as input.</p></div></div>
       <label class="field"><span>Input lines</span><textarea id="line-input" placeholder="One item per line…"></textarea></label>
       <div class="control-grid" style="margin-top: 14px">
-        <label class="field"><span>Operation</span><select id="line-operation"><option value="trim">Trim every line</option><option value="empty">Remove empty lines</option><option value="dedupe">Remove duplicates</option><option value="sort-asc">Sort A → Z</option><option value="sort-desc">Sort Z → A</option><option value="reverse">Reverse line order</option><option value="number">Add line numbers</option><option value="prefix">Add prefix</option><option value="suffix">Add suffix</option></select></label>
+        <label class="field"><span>Operation</span><select id="line-operation"><option value="trim">Trim every line</option><option value="pipeline">Trim → remove blank lines → deduplicate</option><option value="empty">Remove empty lines</option><option value="dedupe">Remove duplicates</option><option value="sort-asc">Sort A → Z</option><option value="sort-desc">Sort Z → A</option><option value="reverse">Reverse line order</option><option value="number">Add line numbers</option><option value="prefix">Add prefix</option><option value="suffix">Add suffix</option></select></label>
         <label class="field" style="grid-column: span 2"><span>Prefix or suffix value</span><input id="line-affix" type="text" placeholder="Example: - "></label>
         <label class="check-row"><input id="line-case-sensitive" type="checkbox" checked> Case-sensitive</label>
       </div>
@@ -730,9 +807,12 @@ function renderLineProcessor() {
     const operation = byId("line-operation").value;
     const affix = byId("line-affix").value;
     const sensitive = byId("line-case-sensitive").checked;
+    const inputCount = lines.length;
+    let nonemptyCount;
+    if (operation === "pipeline") { lines = lines.map(line => line.trim()).filter(Boolean); nonemptyCount = lines.length; }
     if (operation === "trim") lines = lines.map((line) => line.trim());
     if (operation === "empty") lines = lines.filter((line) => line.trim());
-    if (operation === "dedupe") {
+    if (operation === "dedupe" || operation === "pipeline") {
       const seen = new Set();
       lines = lines.filter((line) => {
         const key = sensitive ? line : line.toLocaleLowerCase();
@@ -750,6 +830,7 @@ function renderLineProcessor() {
     if (operation === "prefix") lines = lines.map((line) => `${affix}${line}`);
     if (operation === "suffix") lines = lines.map((line) => `${line}${affix}`);
     byId("line-output").value = lines.join("\n");
+    if (operation === "pipeline") { setStatus(`${inputCount} input lines. Trimmed all rows, removed ${inputCount-nonemptyCount} blank and ${nonemptyCount-lines.length} duplicate lines. ${lines.length} remain.`); return; }
     setStatus(`${input.split("\n").length} input lines → ${lines.length} output lines.`, "success");
   }
 
@@ -783,7 +864,7 @@ function renderWordCounter() {
         <div class="metric"><strong id="count-reading">0 min</strong><span>Reading time</span></div>
       </div>
       <div class="panel-heading" style="margin-top: 24px"><div><h2>Most frequent words</h2><p>Common short English words are excluded.</p></div></div>
-      <div id="word-frequency"></div>
+      <div id="word-frequency"></div><label>Segmentation <select id="word-language"><option value="">English / word groups</option><option value="zh">Chinese</option><option value="ja">Japanese</option><option value="ko">Korean</option></select></label><details><summary>Word segments</summary><p id="segments"></p></details>
       <p class="status-message" id="tool-status" aria-live="polite"></p>
     </section>`;
 
@@ -791,7 +872,9 @@ function renderWordCounter() {
 
   function update() {
     const text = byId("word-input").value;
-    const words = text.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) || [];
+    const language = byId("word-language").value;
+    const words = language && typeof Intl.Segmenter === "function" ? Array.from(new Intl.Segmenter(language,{granularity:"word"}).segment(text)).filter(part => part.isWordLike).map(part => part.segment) : text.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) || [];
+    byId("segments").textContent = words.join(" · ");
     const sentences = text.trim() ? (text.match(/[^.!?。！？]+[.!?。！？]+|[^.!?。！？]+$/gu) || []).length : 0;
     const lines = text ? text.split("\n").length : 0;
     byId("count-words").textContent = words.length.toLocaleString();
@@ -824,6 +907,7 @@ function renderWordCounter() {
     container.append(list);
   }
 
+  byId("word-language").onchange = update;
   byId("word-input").addEventListener("input", update);
   byId("word-sample").addEventListener("click", () => {
     byId("word-input").value = "77 Toolkit brings focused browser tools together. The tools run locally, load quickly, and help people finish small digital tasks without uploading private content.";
@@ -844,6 +928,7 @@ function renderXmlFormatter() {
       <div class="toolbar">
         <button class="button button-primary" id="format-xml" type="button">Validate and format</button>
         <button class="button" id="minify-xml" type="button">Validate and minify</button>
+        <label><input type="checkbox" id="compact-indent"> Normalize newline indentation in element-only containers</label>
         <button class="button" id="xml-sample" type="button">Load example</button>
         <button class="button" id="xml-clear" type="button">Clear</button>
       </div>
@@ -867,31 +952,30 @@ function renderXmlFormatter() {
     return documentNode;
   }
 
-  function prettyXml(serialized) {
-    const normalized = serialized.replace(/>\s*</g, "><").replace(/(>)(<)(?!\?xml)/g, "$1\n$2");
-    const lines = normalized.split("\n");
-    let depth = 0;
-    return lines.map((line) => {
-      const trimmed = line.trim();
-      const closes = /^<\//.test(trimmed);
-      const opens = /^<(?!\/|!|\?)[^>]+>$/.test(trimmed)
-        && !/\/>$/.test(trimmed)
-        && !/<\/[^>]+>$/.test(trimmed);
-      if (closes) depth = Math.max(0, depth - 1);
-      const output = `${"  ".repeat(depth)}${trimmed}`;
-      if (opens) depth += 1;
-      return output;
-    }).join("\n");
+  function reshapeXml(element, depth, pretty) {
+    if (element.getAttribute("xml:space") === "preserve") return;
+    const children = [...element.childNodes];
+    // Spaces between inline elements can carry meaning. Only treat existing
+    // line indentation as layout whitespace in an element-only container.
+    if (children.some(node => node.nodeType === Node.CDATA_SECTION_NODE ||
+      (node.nodeType === Node.TEXT_NODE && (!byId("compact-indent").checked || !/^\s*$/.test(node.data) || !/[\r\n]/.test(node.data))))) return;
+    if (!children.length) return;
+    for (const node of children) {
+      if (node.nodeType === Node.TEXT_NODE) { node.remove(); continue; }
+      if (pretty) element.insertBefore(element.ownerDocument.createTextNode("\n" + "  ".repeat(depth + 1)), node);
+      if (node.nodeType === Node.ELEMENT_NODE) reshapeXml(node, depth + 1, pretty);
+    }
+    if (pretty && element.hasChildNodes()) element.append("\n" + "  ".repeat(depth));
   }
 
   function convert(mode) {
     try {
       const documentNode = parseXml();
-      const serialized = new XMLSerializer().serializeToString(documentNode);
-      const result = mode === "format" ? prettyXml(serialized) : serialized.replace(/>\s+</g, "><").trim();
+      reshapeXml(documentNode.documentElement, 0, mode === "format");
+      const result = new XMLSerializer().serializeToString(documentNode);
       byId("xml-output").value = result;
       const elements = documentNode.getElementsByTagName("*").length;
-      setStatus(`Valid, well-formed XML with ${elements.toLocaleString()} element${elements === 1 ? "" : "s"}. ${mode === "format" ? "Review whitespace-sensitive content after formatting." : "Inter-element whitespace was compacted."}`, "success");
+      setStatus(`Valid, well-formed XML with ${elements.toLocaleString()} element${elements === 1 ? "" : "s"}. ${mode === "format" ? "Review whitespace-sensitive content after formatting." : "XML serialized with the selected whitespace settings."}`, "success");
     } catch (error) {
       byId("xml-output").value = "";
       setStatus(`XML error: ${error.message}`, "error");
@@ -921,6 +1005,7 @@ function renderCronInspector() {
     <section class="tool-panel">
       <div class="panel-heading"><div><h2>Inspect a five-field cron schedule</h2><p>Field order: minute · hour · day of month · month · day of week.</p></div></div>
       <label class="field"><span>Cron expression</span><input id="cron-input" type="text" value="15 9 * * 1-5" spellcheck="false" autocomplete="off"></label>
+      <label class="field">Start from (local, optional)<input type="datetime-local" id="cron-start"></label>
       <div class="toolbar">
         <button class="button button-primary" id="inspect-cron" type="button">Inspect schedule</button>
         <button class="button" id="cron-weekdays" type="button">Weekday example</button>
@@ -931,7 +1016,7 @@ function renderCronInspector() {
     <section class="tool-panel panel-divider">
       <div class="panel-heading"><div><h2>Field interpretation</h2><p id="cron-timezone">Upcoming runs use this device's timezone.</p></div></div>
       <div id="cron-fields"></div>
-      <div class="panel-heading" style="margin-top: 24px"><div><h2>Next five matching minutes</h2><p>Preview is bounded to two years and does not model retries or missed runs.</p></div></div>
+      <div class="panel-heading" style="margin-top: 24px"><div><h2>Next five matching minutes</h2><p>Preview searches up to 32 years and does not model retries or missed runs.</p></div></div>
       <div id="cron-runs"></div>
     </section>`;
 
@@ -1001,8 +1086,8 @@ function renderCronInspector() {
   }
 
   function dateMatches(date, fields) {
-    const [minute, hour, dayOfMonth, month, dayOfWeek] = fields;
-    if (!minute.values.has(date.getMinutes()) || !hour.values.has(date.getHours()) || !month.values.has(date.getMonth() + 1)) return false;
+    const [, , dayOfMonth, month, dayOfWeek] = fields;
+    if (!month.values.has(date.getMonth() + 1)) return false;
     const monthDayMatches = dayOfMonth.values.has(date.getDate());
     const weekDayMatches = dayOfWeek.values.has(date.getDay());
     const dayMatches = dayOfMonth.wildcard && dayOfWeek.wildcard
@@ -1015,15 +1100,32 @@ function renderCronInspector() {
     return dayMatches;
   }
 
-  function upcomingRuns(fields) {
+  function upcomingRuns(fields, start, end) {
     const runs = [];
-    const candidate = new Date();
-    candidate.setSeconds(0, 0);
-    candidate.setMinutes(candidate.getMinutes() + 1);
-    const limit = 60 * 24 * 366 * 2;
-    for (let checked = 0; checked < limit && runs.length < 5; checked += 1) {
-      if (dateMatches(candidate, fields)) runs.push(new Date(candidate));
-      candidate.setMinutes(candidate.getMinutes() + 1);
+    const candidate = new Date(start);
+    candidate.setHours(0,0,0,0);
+    const sorted = field => [...field.values].sort((a,b) => a-b);
+    const hours = sorted(fields[1]), minutes = sorted(fields[0]);
+    while (candidate < end && runs.length < 5) {
+      if (!fields[3].values.has(candidate.getMonth()+1)) { candidate.setMonth(candidate.getMonth()+1,1); continue; }
+      if (dateMatches(candidate,fields)) {
+        const tomorrow = new Date(candidate);
+        tomorrow.setDate(candidate.getDate() + 1);
+        const repeatedMinutes = tomorrow.getTimezoneOffset() - candidate.getTimezoneOffset();
+        const today = [];
+        for (const hour of hours) for (const minute of minutes) {
+          const instant = new Date(candidate);
+          instant.setHours(hour,minute,0,0);
+          if (instant.getHours() !== hour || instant.getMinutes() !== minute) continue;
+          if (instant > start && instant < end) today.push(instant);
+          if (repeatedMinutes > 0) {
+            const second = new Date(instant.getTime() + repeatedMinutes * 60000);
+            if (second.getHours() === hour && second.getMinutes() === minute && second > start && second < end) today.push(second);
+          }
+        }
+        runs.push(...today.sort((a,b) => a-b).slice(0,5-runs.length));
+      }
+      candidate.setDate(candidate.getDate()+1);
     }
     return runs;
   }
@@ -1052,7 +1154,9 @@ function renderCronInspector() {
       });
       byId("cron-fields").replaceChildren(fieldList);
 
-      const runs = upcomingRuns(fields);
+      const start = byId("cron-start").value ? new Date(byId("cron-start").value) : new Date();
+      const end = new Date(start); end.setFullYear(start.getFullYear()+32);
+      const runs = upcomingRuns(fields,start,end);
       const runList = document.createElement("ol");
       runList.className = "result-list";
       const formatter = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "long" });
@@ -1065,9 +1169,9 @@ function renderCronInspector() {
         item.append(local, iso);
         runList.append(item);
       });
-      byId("cron-runs").replaceChildren(runs.length ? runList : renderEmpty("No matching minute was found within the next two years."));
+      byId("cron-runs").replaceChildren(runs.length ? runList : renderEmpty("No matching minute was found within the search window."));
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "device local timezone";
-      byId("cron-timezone").textContent = `Upcoming runs use ${timezone}. Confirm the production scheduler's timezone and cron dialect.`;
+      byId("cron-timezone").textContent = `Search from ${start.toLocaleString()} to ${end.toLocaleString()} in ${timezone}. Confirm the production scheduler's timezone and cron dialect.`;
       setStatus(`Valid five-field expression. ${runs.length} upcoming run${runs.length === 1 ? "" : "s"} found.`, "success");
     } catch (error) {
       byId("cron-fields").replaceChildren();
@@ -1144,8 +1248,10 @@ function renderPasswordGenerator() {
 
   function generate() {
     try {
-      const length = Math.min(128, Math.max(8, Number(byId("password-length").value) || 20));
-      const count = Math.min(20, Math.max(1, Number(byId("password-count").value) || 1));
+      const length = byId("password-length").valueAsNumber;
+      if (!Number.isInteger(length) || length < 8 || length > 128) throw new Error("Length must be a whole number from 8 to 128.");
+      const count = byId("password-count").valueAsNumber;
+      if (!Number.isInteger(count) || count < 1 || count > 20) throw new Error("Quantity must be a whole number from 1 to 20.");
       byId("password-length").value = length;
       byId("password-count").value = count;
       const selected = groups
@@ -1168,6 +1274,7 @@ function renderPasswordGenerator() {
     }
   }
 
+  for (const id of ["password-length","password-count"]) byId(id).oninput = () => { byId("password-output").value = ""; setStatus(""); };
   byId("generate-passwords").addEventListener("click", generate);
   byId("copy-passwords").addEventListener("click", () => copyText(byId("password-output").value, "Passwords copied. Store them securely and clear clipboard history where appropriate."));
   byId("clear-passwords").addEventListener("click", () => {
@@ -1200,7 +1307,7 @@ function renderDateCalculator() {
         <label class="field"><span>Starting date</span><input id="date-base" type="date" min="0100-01-01" max="9999-12-31"></label>
         <label class="field"><span>Operation</span><select id="date-operation"><option value="add">Add</option><option value="subtract">Subtract</option></select></label>
         <label class="field"><span>Quantity</span><input id="date-quantity" type="number" min="0" max="100000" value="1"></label>
-        <label class="field"><span>Unit</span><select id="date-unit"><option value="days">Days</option><option value="weeks">Weeks</option><option value="months">Months</option><option value="years">Years</option></select></label>
+        <label class="field"><span>Unit</span><select id="date-unit"><option value="days">Days</option><option value="workdays">Workdays (Mon–Fri, after start)</option><option value="weeks">Weeks</option><option value="months">Months</option><option value="years">Years</option></select></label>
       </div>
       <div class="toolbar"><button class="button button-primary" id="calculate-date-result" type="button">Calculate date</button></div>
       <div class="metric" style="margin-top: 18px"><strong id="date-result">—</strong><span id="date-result-detail">Result date</span></div>
@@ -1273,7 +1380,13 @@ function renderDateCalculator() {
       const unit = byId("date-unit").value;
       let result;
       let clamped = false;
-      if (unit === "days" || unit === "weeks") {
+      if (unit === "workdays") {
+        result = new Date(base);
+        for (let remaining = quantity; remaining > 0;) {
+          result.setUTCDate(result.getUTCDate() + direction);
+          if (![0,6].includes(result.getUTCDay())) remaining--;
+        }
+      } else if (unit === "days" || unit === "weeks") {
         result = new Date(base.getTime() + amount * (unit === "weeks" ? 7 : 1) * dayMilliseconds);
       } else {
         const originalDay = base.getUTCDate();
@@ -1398,6 +1511,22 @@ function renderMarkdownPreview() {
         index += 1;
         continue;
       }
+      const cells = row => row.trim().replace(/^\||\|$/g,"").split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g,"|"));
+      if (line.includes("|") && lines[index+1]?.includes("|") && cells(lines[index+1]).every(cell => /^:?-{3,}:?$/.test(cell))) {
+        const table = document.createElement("table");
+        const headers = cells(line);
+        const header = table.createTHead().insertRow();
+        for (const value of headers) { const th = document.createElement("th"); th.textContent=value; header.append(th); }
+        index += 2;
+        const body = table.createTBody();
+        while (index < lines.length && lines[index].includes("|")) {
+          const row = body.insertRow();
+          const values = cells(lines[index++]);
+          headers.forEach((_,column) => { row.insertCell().textContent = values[column] || ""; });
+        }
+        fragment.append(table);
+        continue;
+      }
       const fence = line.match(/^```([\w-]*)\s*$/);
       if (fence) {
         index += 1;
@@ -1502,7 +1631,7 @@ function renderUrlParser() {
       <div class="toolbar">
         <button class="button button-primary" id="parse-url" type="button">Parse URL</button>
         <button class="button" id="url-parser-sample" type="button">Load example</button>
-        <button class="button" id="url-parser-clear" type="button">Clear</button>
+        <label><input type="checkbox" id="show-credentials"> Reveal credentials</label><button class="button" id="url-parser-clear" type="button">Clear</button>
       </div>
       <p class="status-message" id="tool-status" aria-live="polite"></p>
     </section>
@@ -1548,11 +1677,13 @@ function renderUrlParser() {
       const value = byId("url-parser-input").value.trim();
       if (!value) throw new Error("Enter a complete URL including http:// or https://.");
       const url = new URL(value);
+      const visible = new URL(url);
+      if (!byId("show-credentials").checked) { visible.username = ""; visible.password = ""; }
       const componentRows = [
-        ["Normalized URL", url.href],
+        ["Normalized URL", visible.href],
         ["Scheme", url.protocol],
         ["Origin", url.origin],
-        ["Username", url.username],
+        ["Username", visible.username || (url.username ? "(hidden)" : "")],
         ["Password present", url.password ? "Yes — treat this URL as sensitive" : "No"],
         ["Hostname", url.hostname],
         ["Port", url.port || "Default for scheme"],
@@ -1570,12 +1701,16 @@ function renderUrlParser() {
     }
   }
 
+  byId("show-credentials").onchange = parse;
+  byId("url-parser-input").oninput = () => { byId("show-credentials").checked = false; byId("url-components").replaceChildren(); byId("url-query").replaceChildren(); };
   byId("parse-url").addEventListener("click", parse);
   byId("url-parser-sample").addEventListener("click", () => {
+    byId("show-credentials").checked = false;
     byId("url-parser-input").value = "https://example.com:8443/search?q=local+tools&q=privacy&return_to=https%3A%2F%2F77toolkit.com%2Fguides%2F#results";
     parse();
   });
   byId("url-parser-clear").addEventListener("click", () => {
+    byId("show-credentials").checked = false;
     byId("url-parser-input").value = "";
     byId("url-components").replaceChildren();
     byId("url-query").replaceChildren();
@@ -1588,7 +1723,7 @@ function renderUrlEncoder() {
     <section class="tool-panel">
       <div class="panel-heading"><div><h2>Encode or decode URL text</h2><p>Use component mode for one parameter value and full-URI mode for an already structured address.</p></div></div>
       <div class="control-grid">
-        <label class="field"><span>Mode</span><select id="url-encoding-mode"><option value="component">Single component</option><option value="uri">Complete URI</option></select></label>
+        <label class="field"><span>Mode</span><select id="url-encoding-mode"><option value="component">Single component</option><option value="uri">Complete URI</option><option value="form">Form value (space → +, plus → %2B)</option></select></label>
       </div>
       <label class="field"><span>Input</span><textarea id="url-encoding-input" spellcheck="false" placeholder="reports/July & August"></textarea></label>
       <div class="toolbar">
@@ -1610,17 +1745,22 @@ function renderUrlEncoder() {
     try {
       const input = byId("url-encoding-input").value;
       const componentMode = byId("url-encoding-mode").value === "component";
-      const result = direction === "encode"
+      const form = byId("url-encoding-mode").value === "form";
+      const result = form ? (direction === "encode" ? new URLSearchParams([["v",input]]).toString().slice(2) : decodeURIComponent(input.replace(/\+/g," "))) : direction === "encode"
         ? (componentMode ? encodeURIComponent(input) : encodeURI(input))
         : (componentMode ? decodeURIComponent(input) : decodeURI(input));
       byId("url-encoding-output").value = result;
-      setStatus(`${direction === "encode" ? "Encoded" : "Decoded"} in ${componentMode ? "component" : "full-URI"} mode. Review separators before reuse.`, "success");
+      setStatus(`${direction === "encode" ? "Encoded" : "Decoded"} in ${form ? "form value" : componentMode ? "component" : "full-URI"} mode. Review separators before reuse.`, "success");
     } catch (error) {
       byId("url-encoding-output").value = "";
       setStatus(`Encoding error: ${error.message}`, "error");
     }
   }
 
+  byId("url-encoding-mode").onchange = () => {
+    byId("url-encoding-output").value = "";
+    setStatus(byId("url-encoding-mode").value === "form" ? "Form values: A B+C → A+B%2BC." : "Spaces encode as %20. A literal + stays a plus when decoding.");
+  };
   byId("encode-url").addEventListener("click", () => convert("encode"));
   byId("decode-url").addEventListener("click", () => convert("decode"));
   byId("url-encoding-sample").addEventListener("click", () => {
@@ -1635,12 +1775,13 @@ function renderUrlEncoder() {
   });
 }
 
-function parseCsv(text, separator) {
+function parseCsv(text, separator, blankRecords) {
   const rows = [];
   let row = [];
   let field = "";
   let quoted = false;
   let touched = false;
+  let start = 0;
   for (let index = 0; index < text.length; index += 1) {
     const character = text[index];
     touched = true;
@@ -1661,6 +1802,8 @@ function parseCsv(text, separator) {
     } else if (character === "\n" || character === "\r") {
       if (character === "\r" && text[index + 1] === "\n") index += 1;
       row.push(field);
+      if (blankRecords && /^[\r\n]+$/.test(text.slice(start,index+1))) blankRecords.add(rows.length);
+      start = index+1;
       rows.push(row);
       row = [];
       field = "";
@@ -1704,13 +1847,15 @@ function renderCsvJsonConverter() {
 
   function csvToJson() {
     try {
-      const rows = parseCsv(byId("csv-json-input").value, delimiter());
+      const blanks = new Set();
+      const rows = parseCsv(byId("csv-json-input").value, delimiter(), blanks);
       if (rows.length < 2) throw new Error("CSV needs a header row and at least one data row.");
       const headers = rows[0].map((header) => header.trim());
       if (headers.some((header) => !header)) throw new Error("Every CSV column needs a non-empty header.");
       if (new Set(headers).size !== headers.length) throw new Error("CSV headers must be unique.");
-      const records = rows.slice(1).filter((row) => row.some((value) => value !== "")).map((row, index) => {
-        if (row.length !== headers.length) throw new Error(`Row ${index + 2} has ${row.length} fields; expected ${headers.length}.`);
+      const records = rows.slice(1).flatMap((row, index) => {
+        if (blanks.has(index+1)) return [];
+        if (row.length !== headers.length) throw new Error(`Record ${index + 2} (quoted newlines stay in one record) has ${row.length} fields; expected ${headers.length}.`);
         return Object.fromEntries(headers.map((header, column) => [header, row[column]]));
       });
       byId("csv-json-output").value = JSON.stringify(records, null, 2);
@@ -1768,7 +1913,7 @@ function renderHtmlEntities() {
       <div class="panel-heading"><div><h2>Encode or decode HTML character references</h2><p>The result is always displayed as text and is never executed as markup.</p></div></div>
       <label class="field"><span>Input</span><textarea id="html-entity-input" spellcheck="false" placeholder="<strong>Tools & privacy</strong>"></textarea></label>
       <div class="toolbar">
-        <button class="button button-primary" id="encode-html-entities" type="button">Encode entities</button>
+        <label><input type="checkbox" id="ascii-entities"> ASCII output (hex entities)</label><button class="button button-primary" id="encode-html-entities" type="button">Encode entities</button>
         <button class="button" id="decode-html-entities" type="button">Decode entities</button>
         <button class="button" id="html-entity-sample" type="button">Load example</button>
       </div>
@@ -1782,7 +1927,8 @@ function renderHtmlEntities() {
   function encode() {
     const replacements = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
     byId("html-entity-output").value = byId("html-entity-input").value.replace(/[&<>"']/g, (character) => replacements[character]);
-    setStatus("Encoded five HTML-sensitive characters. Confirm the destination context before interpolation.", "success");
+    if (byId("ascii-entities").checked) byId("html-entity-output").value = byId("html-entity-output").value.replace(/[^\x00-\x7f]/gu, c => "&#x"+c.codePointAt(0).toString(16)+";");
+    setStatus("Encoded HTML-sensitive characters. Confirm the destination context before interpolation.", "success");
   }
 
   function decode() {
@@ -1835,12 +1981,13 @@ function renderCssUnitConverter() {
   }
 
   function convert() {
-    const value = Number(byId("css-unit-value").value);
-    const rootSize = Number(byId("css-root-size").value);
-    const elementSize = Number(byId("css-element-size").value);
-    const viewportWidth = Number(byId("css-viewport-width").value);
-    const viewportHeight = Number(byId("css-viewport-height").value);
+    const value = byId("css-unit-value").valueAsNumber;
+    const rootSize = byId("css-root-size").valueAsNumber;
+    const elementSize = byId("css-element-size").valueAsNumber;
+    const viewportWidth = byId("css-viewport-width").valueAsNumber;
+    const viewportHeight = byId("css-viewport-height").valueAsNumber;
     if (![value, rootSize, elementSize, viewportWidth, viewportHeight].every(Number.isFinite) || rootSize <= 0 || elementSize <= 0 || viewportWidth <= 0 || viewportHeight <= 0) {
+      for (const unit of ["px","rem","em","vw","vh"]) byId("css-result-"+unit).textContent = "—";
       setStatus("Enter a finite value and positive font and viewport sizes.", "error");
       return;
     }
@@ -1909,7 +2056,7 @@ async function decodeImage(file) {
   return { image, width, height };
 }
 
-function renderCanvas(image, width, height, mimeType) {
+function renderCanvas(image, width, height, mimeType, layout = "stretch", background = "#ffffff") {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -1917,10 +2064,15 @@ function renderCanvas(image, width, height, mimeType) {
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
   if (mimeType === "image/jpeg") {
-    context.fillStyle = "#ffffff";
+    context.fillStyle = background;
     context.fillRect(0, 0, width, height);
   }
-  context.drawImage(image, 0, 0, width, height);
+  if (layout === "contain" || layout === "cover") {
+    if (layout === "contain") { context.fillStyle = background; context.fillRect(0,0,width,height); }
+    const ratio = (layout === "cover" ? Math.max : Math.min)(width/image.width,height/image.height);
+    const w = image.width*ratio, h = image.height*ratio;
+    context.drawImage(image,(width-w)/2,(height-h)/2,w,h);
+  } else context.drawImage(image, 0, 0, width, height);
   return canvas;
 }
 
@@ -1945,10 +2097,11 @@ function baseFilename(filename) {
 
 // Keep only measured candidates within the byte ceiling. Try smaller dimensions
 // after exhausting the quality range at the original dimensions.
-async function fitImage(decoded, mime, ceiling, current) {
+async function fitImage(decoded, mime, ceiling, current, minWidth) {
   let width = decoded.width;
   let height = decoded.height;
-  for (let attempt = 0; attempt < 12 && current(); attempt++) {
+  if (minWidth > width) throw new Error("Source width is below the required minimum.");
+  for (let attempt = 0; attempt < 32 && current(); attempt++) {
     const canvas = renderCanvas(decoded.image, width, height, mime);
     const encode = async quality => {
       const blob = await canvasBlob(canvas, mime, quality);
@@ -1971,13 +2124,13 @@ async function fitImage(decoded, mime, ceiling, current) {
       }
       return { blob: candidate, width, height };
     }
-    if (width === 1 && height === 1) break;
+    if (width === minWidth && (minWidth > 1 || height === 1)) break;
     const scale = Math.min(0.8, Math.sqrt(ceiling / floor.size) * 0.95);
     const nextScale = scale * Math.min(width / decoded.width, height / decoded.height);
-    width = Math.max(1, Math.floor(decoded.width * nextScale));
-    height = Math.max(1, Math.floor(decoded.height * nextScale));
+    width = Math.max(minWidth, Math.floor(decoded.width * nextScale));
+    height = Math.max(1, Math.floor(decoded.height * Math.max(nextScale, minWidth > 1 ? minWidth/decoded.width : 0)));
   }
-  throw new Error("No export met this limit. Try a larger target or a different format.");
+  throw new Error("No export met this limit at the required dimensions. Try a larger target or smaller minimum width.");
 }
 
 function renderImageTransform(mode) {
@@ -1989,6 +2142,7 @@ function renderImageTransform(mode) {
       controls: `
         <label class="field"><span>Output format</span><select id="image-format"><option value="webp">WebP</option><option value="jpeg">JPEG</option></select></label>
         <label class="field"><span>Compression mode</span><select id="image-target"><option value="manual">Manual quality</option><option value="200">200 KB</option><option value="500">500 KB</option><option value="custom">Custom limit</option></select></label>
+        <label class="field" id="min-width-field" hidden>Minimum width (optional, px)<input type="number" min="1" id="min-width"></label>
         <label class="field" id="custom-limit" hidden><span>Limit in KB (1 KB = 1,000 bytes)</span><input id="limit-kb" type="number" min="0.001" step="any" value="200"></label>
         <label class="field" id="quality-field" style="grid-column: span 2"><span>Quality</span><div class="range-row"><input id="image-quality" type="range" min="10" max="100" value="78"><span class="range-value" id="quality-value">78%</span></div></label>`,
     },
@@ -2000,6 +2154,7 @@ function renderImageTransform(mode) {
         <label class="field"><span>Width (px)</span><input id="image-width" type="number" min="1" max="16384"></label>
         <label class="field"><span>Height (px)</span><input id="image-height" type="number" min="1" max="16384"></label>
         <label class="field"><span>Output format</span><select id="image-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select></label>
+        <label class="field">Canvas layout<select id="image-layout"><option value="stretch">Resize to dimensions</option><option value="contain">Fit with background</option><option value="cover">Fill with center crop</option></select></label><label class="field">Padding color<input id="padding-color" type="color" value="#ffffff"></label>
         <label class="check-row"><input id="keep-ratio" type="checkbox" checked> Keep aspect ratio</label>`,
     },
     converter: {
@@ -2008,6 +2163,7 @@ function renderImageTransform(mode) {
       action: "Convert image",
       controls: `
         <label class="field"><span>Output format</span><select id="image-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select></label>
+        <label class="field" id="matte-field" hidden>JPEG background<input id="jpeg-matte" type="color" value="#ffffff"></label>
         <label class="field" style="grid-column: span 2"><span>JPEG / WebP quality</span><div class="range-row"><input id="image-quality" type="range" min="10" max="100" value="92"><span class="range-value" id="quality-value">92%</span></div></label>`,
     },
     metadata: {
@@ -2062,8 +2218,25 @@ function renderImageTransform(mode) {
   }
   root.querySelector(".control-grid").addEventListener("input", () => {
     clearResult();
+    if (mode === "converter") {
+      const jpeg = byId("image-format").value === "jpeg";
+      byId("matte-field").hidden = !jpeg;
+      byId("original-preview").style.background = jpeg ? byId("jpeg-matte").value : "";
+    }
+    if (mode === "resizer") {
+      const layout = byId("image-layout").value;
+      byId("keep-ratio").disabled = layout !== "stretch";
+      const width = byId("image-width").valueAsNumber, height = byId("image-height").valueAsNumber;
+      if (state.decoded && layout !== "stretch" && width > 0 && height > 0) {
+        const scale = Math.min(1, 480 / Math.max(width,height));
+        const preview = renderCanvas(state.decoded.image, Math.max(1,Math.round(width*scale)), Math.max(1,Math.round(height*scale)), outputDetails().mime, layout, byId("padding-color").value);
+        preview.setAttribute("aria-label","Layout preview");
+        byId("result-preview").replaceChildren(preview);
+      }
+    }
     if (mode === "compressor") {
       const target = byId("image-target").value;
+      byId("min-width-field").hidden = target === "manual";
       byId("custom-limit").hidden = target !== "custom";
       byId("quality-field").hidden = target !== "manual";
     }
@@ -2119,6 +2292,7 @@ function renderImageTransform(mode) {
         byId("image-height").value = state.decoded.height;
       }
       setStatus(`${file.name} is ready.`, "success");
+      if (mode === "metadata") { const report = await jpegReport(file); if (request === selection) byId("original-size").textContent = formatBytes(file.size)+" · "+report; }
     } catch (error) {
       if (request === selection) setStatus(error.message, "error");
     }
@@ -2134,10 +2308,10 @@ function renderImageTransform(mode) {
 
   if (mode === "resizer") {
     byId("image-width").addEventListener("input", () => {
-      if (state.decoded && byId("keep-ratio").checked) byId("image-height").value = Math.max(1, Math.round(Number(byId("image-width").value) * state.decoded.height / state.decoded.width));
+      if (state.decoded && !byId("keep-ratio").disabled && byId("keep-ratio").checked) byId("image-height").value = Math.max(1, Math.round(Number(byId("image-width").value) * state.decoded.height / state.decoded.width));
     });
     byId("image-height").addEventListener("input", () => {
-      if (state.decoded && byId("keep-ratio").checked) byId("image-width").value = Math.max(1, Math.round(Number(byId("image-height").value) * state.decoded.width / state.decoded.height));
+      if (state.decoded && !byId("keep-ratio").disabled && byId("keep-ratio").checked) byId("image-width").value = Math.max(1, Math.round(Number(byId("image-height").value) * state.decoded.width / state.decoded.height));
     });
   }
 
@@ -2148,7 +2322,7 @@ function renderImageTransform(mode) {
       if (!state.decoded) throw new Error("Choose an image first.");
       const width = mode === "resizer" ? Math.round(Number(byId("image-width").value)) : state.decoded.width;
       const height = mode === "resizer" ? Math.round(Number(byId("image-height").value)) : state.decoded.height;
-      if (!width || !height || width > 16384 || height > 16384 || width * height > 60_000_000) throw new Error("Output dimensions must be between 1 px and 16,384 px and below 60 megapixels.");
+      if (width < 1 || height < 1 || !Number.isFinite(width + height) || width > 16384 || height > 16384 || width * height > 60_000_000) throw new Error("Output dimensions must be between 1 px and 16,384 px and below 60 megapixels.");
       const details = outputDetails();
       const target = byId("image-target")?.value || "manual";
       if (target !== "manual") {
@@ -2156,7 +2330,9 @@ function renderImageTransform(mode) {
         const ceiling = Math.floor(kb * 1000);
         if (!Number.isSafeInteger(ceiling) || ceiling < 1) throw new Error("Enter a positive file size in KB (at least one byte).");
         setStatus("Checking encoded sizes…");
-        const fit = await fitImage(state.decoded, details.mime, ceiling, () => request === revision);
+        const minWidth = byId("min-width").value === "" ? 1 : byId("min-width").valueAsNumber;
+        if (!Number.isSafeInteger(minWidth) || minWidth < 1) throw new Error("Enter a positive whole minimum width.");
+        const fit = await fitImage(state.decoded, details.mime, ceiling, () => request === revision, minWidth);
         if (request !== revision) return;
         state.blob = fit.blob;
         state.extension = details.extension;
@@ -2165,7 +2341,7 @@ function renderImageTransform(mode) {
         setStatus(`Meets ${kb} KB. ${fit.width !== width || fit.height !== height ? "Dimensions reduced. Review the smaller preview before download." : "Original dimensions preserved."}`, "success");
         return;
       }
-      const canvas = renderCanvas(state.decoded.image, width, height, details.mime);
+      const canvas = renderCanvas(state.decoded.image, width, height, details.mime, byId("image-layout")?.value, byId("jpeg-matte")?.value || byId("padding-color")?.value);
       const result = await canvasBlob(canvas, details.mime, quality ? Number(quality.value) / 100 : 0.92);
       if (request !== revision) return;
       state.blob = result;
@@ -2175,7 +2351,8 @@ function renderImageTransform(mode) {
         const saving = (1 - result.size / state.file.size) * 100;
         setStatus(`${formatBytes(state.file.size)} → ${formatBytes(result.size)} (${saving >= 0 ? `${saving.toFixed(1)}% smaller` : `${Math.abs(saving).toFixed(1)}% larger`}).`, saving >= 0 ? "success" : "info");
       } else if (mode === "metadata") {
-        setStatus("Image rebuilt without original metadata. Visual pixels are retained, but animation is not preserved.", "success");
+        const report = await jpegReport(result);
+        if (request === revision) setStatus("Export checked. "+report, "success");
       } else {
         setStatus(`Created ${width.toLocaleString()} × ${height.toLocaleString()} ${details.extension.toUpperCase()} image.`, "success");
       }
@@ -2202,7 +2379,7 @@ function renderContrast() {
         <label class="field"><span>Foreground / text</span><span class="color-control"><input id="foreground-picker" type="color" value="#17212b"><input id="foreground-value" type="text" value="#17212b" spellcheck="false"></span></label>
         <label class="field"><span>Background</span><span class="color-control"><input id="background-picker" type="color" value="#ffffff"><input id="background-value" type="text" value="#ffffff" spellcheck="false"></span></label>
       </div>
-      <div class="toolbar"><button class="button" id="swap-colors" type="button">Swap colors</button></div>
+      <label class="field">Text opacity (%)<input id="text-opacity" type="number" min="0" max="100" value="100"></label><output id="mixed-color"></output><div class="toolbar"><button class="button" id="swap-colors" type="button">Swap colors</button></div>
       <p class="status-message" id="tool-status" aria-live="polite"></p>
     </section>
     <section class="tool-panel panel-divider">
@@ -2237,12 +2414,19 @@ function renderContrast() {
     }
     byId("foreground-picker").value = foreground;
     byId("background-picker").value = background;
-    const light = Math.max(luminance(foreground), luminance(background));
-    const dark = Math.min(luminance(foreground), luminance(background));
+    const alpha = byId("text-opacity").valueAsNumber / 100;
+    if (!(alpha >= 0 && alpha <= 1)) { byId("contrast-ratio").textContent = "—"; byId("contrast-results").replaceChildren(); byId("mixed-color").textContent = ""; setStatus("Enter opacity from 0 to 100.", "error"); return; }
+    const mixed = "#" + [1,3,5].map(i => {
+      const fg = parseInt(foreground.slice(i,i+2),16), bg = parseInt(background.slice(i,i+2),16);
+      return Math.round(fg*alpha + bg*(1-alpha)).toString(16).padStart(2,"0");
+    }).join("");
+    byId("mixed-color").textContent = "Composited text: " + mixed;
+    const light = Math.max(luminance(mixed), luminance(background));
+    const dark = Math.min(luminance(mixed), luminance(background));
     const ratio = (light + 0.05) / (dark + 0.05);
     byId("contrast-ratio").textContent = `${ratio.toFixed(2)} : 1`;
     const sample = byId("contrast-sample");
-    sample.style.color = foreground;
+    sample.style.color = mixed;
     sample.style.backgroundColor = background;
     const tests = [
       ["AA normal", ratio >= 4.5],
@@ -2260,6 +2444,7 @@ function renderContrast() {
     setStatus(ratio >= 4.5 ? "This pair passes AA for normal text." : ratio >= 3 ? "This pair passes AA only for large text." : "This pair does not pass AA text contrast.", ratio >= 4.5 ? "success" : "error");
   }
 
+  byId("text-opacity").oninput = update;
   [["foreground-picker", "foreground-value"], ["background-picker", "background-value"]].forEach(([pickerId, valueId]) => {
     byId(pickerId).addEventListener("input", () => {
       byId(valueId).value = byId(pickerId).value;
@@ -2298,7 +2483,12 @@ function renderNumberBase() {
       byId("base-output").value = convertInteger(byId("base-input").value, Number(byId("base-from").value), Number(byId("base-to").value));
       byId("base-copy").disabled = false;
       setStatus("Converted exactly. Leading zeroes are removed.", "success");
-    } catch (error) { setStatus(error.message, "error"); }
+    } catch (error) {
+      setStatus(error.message, "error");
+      if (typeof error.position === "number") {
+        const input = byId("base-input"); input.focus(); input.setSelectionRange(error.position,error.position + 1);
+      }
+    }
   };
   ["base-input", "base-from", "base-to"].forEach((id) => byId(id).addEventListener("input", invalidate));
   byId("base-convert").addEventListener("click", run);
@@ -2323,17 +2513,27 @@ function renderJsonString() {
       <div class="panel-heading"><div><h2>Escape or restore a JSON string</h2><p>Escape includes the surrounding double quotes. Unescape requires one complete JSON string literal.</p></div></div>
       <label class="field"><span>Operation</span><select id="string-mode"><option value="escape">Text → JSON string</option><option value="unescape">JSON string → Text</option></select></label>
       <div class="input-grid"><label class="field"><span>Input</span><textarea id="string-input" spellcheck="false"></textarea></label><label class="field"><span>Result</span><textarea id="string-output" readonly></textarea></label></div>
-      <div class="toolbar"><button class="button button-primary" id="string-convert" type="button">Convert</button><button class="button" id="string-example" type="button">Load example</button><button class="button" id="string-clear" type="button">Clear</button><button class="button" id="string-copy" type="button" disabled>Copy result</button></div>
+      <div class="toolbar"><button class="button button-primary" id="string-convert" type="button">Convert</button><button class="button" id="string-example" type="button">Load example</button><button class="button" id="string-reverse" disabled>Reverse result</button><button class="button" id="string-clear" type="button">Clear</button><button class="button" id="string-copy" type="button" disabled>Copy result</button></div>
+      <details id="previous-string" hidden><summary>Input before reversing</summary><pre></pre></details>
       <p class="status-message" id="tool-status" aria-live="polite"></p>
     </section>`;
-  const invalidate = () => { byId("string-output").value = ""; byId("string-copy").disabled = true; setStatus(""); };
+  const invalidate = () => { byId("previous-string").hidden = true; byId("string-reverse").disabled = true; byId("string-output").value = ""; byId("string-copy").disabled = true; setStatus(""); };
   const run = () => {
     invalidate();
     try {
       byId("string-output").value = convertJsonString(byId("string-input").value, byId("string-mode").value);
+      byId("string-reverse").disabled = false;
       byId("string-copy").disabled = false;
       setStatus("Converted. JSON escaping is not HTML escaping or encryption.", "success");
     } catch (error) { setStatus(error.message, "error"); }
+  };
+  byId("string-reverse").onclick = () => {
+    const previous = byId("string-input").value;
+    byId("string-input").value = byId("string-output").value;
+    byId("string-mode").value = byId("string-mode").value === "escape" ? "unescape" : "escape";
+    run();
+    byId("previous-string").querySelector("pre").textContent = previous;
+    byId("previous-string").hidden = false;
   };
   byId("string-input").addEventListener("input", invalidate);
   byId("string-mode").addEventListener("change", invalidate);
@@ -2366,7 +2566,14 @@ function renderUtmBuilder() {
       const fields = Object.fromEntries(keys.map((key) => [key, byId(`utm-${key}`).value]));
       byId("utm-output").value = buildCampaignUrl(byId("utm-url").value, fields);
       byId("utm-copy").disabled = false;
-      setStatus("Campaign URL ready. Check the destination before sharing.", "success");
+      const before = new URL(byId("utm-url").value).searchParams;
+      const after = new URL(byId("utm-output").value).searchParams;
+      const changes = [];
+      for (const key of keys.map(k => "utm_"+k)) {
+        const old = before.getAll(key), next = after.getAll(key);
+        if (JSON.stringify(old) !== JSON.stringify(next)) changes.push(`${!old.length ? "Added" : !next.length ? "Removed" : "Replaced"} ${key}: ${old.join(", ")} → ${next.join(", ")}`);
+      }
+      setStatus(changes.join(" · ") || "Campaign parameters unchanged.", "success");
     } catch (error) { setStatus(error.message, "error"); }
   };
   ["url", ...keys].forEach((key) => byId(`utm-${key}`).addEventListener("input", invalidate));
@@ -2381,7 +2588,7 @@ function renderUtmBuilder() {
 
 const renderers = {
   "screenshot-redactor": () => renderRedactor({ root, decodeImage, canvasBlob, downloadBlob, setStatus }),
-  "table-diff": () => renderTableDiff({ root, parseCsv, setStatus }),
+  "table-diff": () => renderTableDiff({ root, parseCsv, setStatus, downloadBlob }),
   "scientific-palette": () => {
     renderResearch("scientific-palette", { root, setStatus, copyText, downloadBlob, parseCsv });
     addFigurePreview(root, decodeImage);

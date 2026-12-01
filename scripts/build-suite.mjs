@@ -98,6 +98,8 @@ async function createFingerprintedSharedAssets() {
   for (const [key, fileName] of Object.entries({
     "table-diff": "table-diff.mjs",
     "screenshot-redactor": "screenshot-redactor.mjs",
+    "regex-worker": "regex-worker.mjs",
+    "jpeg-metadata": "jpeg-metadata.mjs",
     utilities: "utilities.mjs",
     researchData: "research-data.mjs",
     "figure-preview": "figure-preview.mjs",

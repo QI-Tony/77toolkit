@@ -230,7 +230,7 @@ export const toolContent = {
     "intro": "Review a bibliography assembled from multiple exports before adding it to a manuscript. Flag potential duplicate papers, incomplete dates, and citation keys that can cause ambiguous references.",
     "steps": [
       "Select BibTeX or RIS and paste the bibliography.",
-      "Review DOI, year, and key findings in the report. Enable duplicate removal only when you want to keep the first entry for each DOI.",
+      "Review DOI, year, and key findings in the report. Compare the full entries, then choose which record to keep for each repeated DOI.",
       "Compare the output with the original and download it in the selected format."
     ],
     "example": {
@@ -450,7 +450,7 @@ export const toolContent = {
       "Compare the next run times with the timezone and cron implementation used by the real scheduler.",
     ],
     example: { input: "15 9 * * 1-5", output: "At minute 15 past hour 9 on Monday through Friday; upcoming runs shown in the device timezone" },
-    howItWorks: "Each field is parsed into an allowed set of numeric values. The preview advances minute by minute through a bounded future window and applies traditional cron day matching, where restricted day-of-month and day-of-week fields match when either one is satisfied.",
+    howItWorks: "Each field is parsed into an allowed set of numeric values. The preview checks allowed months, calendar dates, hours and minutes within the displayed search window and applies traditional cron day matching, where restricted day-of-month and day-of-week fields match when either one is satisfied.",
     limitations: [
       "Only classic five-field syntax is supported; seconds, years, L, W, #, ?, @daily, and vendor macros are intentionally rejected.",
       "Cron dialects disagree about day matching, Sunday numbering, daylight-saving transitions, and missed runs.",

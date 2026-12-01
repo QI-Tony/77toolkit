@@ -150,7 +150,8 @@ export function renderResearch(slug, { root, setStatus, copyText, downloadBlob, 
     const run = () => {
       get("research-output").value = "";
       const result = figureResolution(Number(val("pixels")),Number(val("width")),val("unit"),Number(val("dpi")));
-      get("research-output").value = `Effective DPI: ${result.effective.toFixed(2)}\nRequired width: ${result.required} px\n${result.effective >= Number(val("dpi")) ? "Meets the specified resolution target." : "Below target. Re-export from the original at a larger pixel width or reduce placed width."}`;
+      const maxInches = Number(val("pixels")) / Number(val("dpi"));
+      get("research-output").value = `Effective DPI: ${result.effective.toFixed(2)}\nRequired width: ${result.required} px\nMaximum placed width at target: ${+maxInches.toFixed(4)} inches (${+(25.4*maxInches).toFixed(3)} mm)\n${result.effective >= Number(val("dpi")) ? "Meets the specified resolution target." : "Below target. Re-export from the original at a larger pixel width or reduce placed width."}`;
     };
     let revision = 0;
     on("file","change",async()=>{
@@ -168,16 +169,46 @@ export function renderResearch(slug, { root, setStatus, copyText, downloadBlob, 
   if (slug === "figure-panels") {
     mount("Assemble a multi-panel figure","Select up to 12 raster images in panel order. Each panel is fitted without cropping.",
       `${field("Panel images","files",'type="file" multiple accept="image/png,image/jpeg,image/webp"')}<div class="control-grid">${field("Columns","columns",'type="number" min="1" max="6" value="2"')}${field("Panel width (px)","width",'type="number" min="160" max="1600" value="600"')}${field("Gap (px)","gap",'type="number" min="0" max="100" value="20"')}</div>
-      ${field("Panel labels, comma separated (optional)","labels")}
+      <ol id="panel-order"></ol>${field("Panel labels, comma separated (optional)","labels")}
       <div class="toolbar">${button("run","Compose figure")}${button("save","Download PNG")}</div><canvas id="figure" class="research-canvas" hidden aria-label="Composed figure preview"></canvas>`);
     const canvas = get("figure");
     let revision = 0;
     const invalidate = () => { revision++; canvas.hidden = true; get("save").disabled = true; };
     invalidate();
     for (const id of ["files","columns","width","gap","labels"]) on(id,"input",invalidate);
+    let orderedFiles = [], thumbnailUrls = [];
+    function drawOrder() {
+      get("panel-order").replaceChildren(...orderedFiles.map((file,i) => {
+        const li = document.createElement("li"), img = new Image(60,45);
+        img.src = thumbnailUrls[i]; img.alt = ""; img.style.objectFit = "contain";
+        li.append(img,document.createTextNode(file.name+" "));
+        for (const offset of [-1,1]) {
+          const move = document.createElement("button");
+          move.type = "button"; move.textContent = offset < 0 ? "Move up" : "Move down";
+          const dest = i+offset;
+          move.disabled = dest < 0 || dest >= orderedFiles.length;
+          move.onclick = () => {
+            for (const list of [orderedFiles,thumbnailUrls]) [list[i],list[dest]] = [list[dest],list[i]];
+            drawOrder(); get("run").click();
+            get("panel-order").children[dest]?.querySelector("button:not(:disabled)")?.focus();
+          };
+          li.append(move);
+        }
+        return li;
+      }));
+    }
+    on("files","change",()=>{
+      thumbnailUrls.forEach(url => URL.revokeObjectURL(url));
+      orderedFiles = [...get("files").files];
+      if (orderedFiles.length > 12 || orderedFiles.some(f=>f.size>30_000_000 || !["image/png","image/jpeg","image/webp"].includes(f.type))) {
+        orderedFiles=[]; thumbnailUrls=[]; drawOrder(); throw new Error("Select up to 12 supported images of 30 MB or less.");
+      }
+      thumbnailUrls = orderedFiles.map(file => URL.createObjectURL(file));
+      drawOrder();
+    });
     on("run","click",async()=>{
       invalidate(); const current = revision;
-      const files = [...get("files").files];
+      const files = [...orderedFiles];
       const cols = Number(val("columns")), width = Number(val("width")), gap = Number(val("gap"));
       if (!files.length || files.length > 12 || files.some(f=>f.size>30_000_000 || !/^image\/(png|jpeg|webp)$/.test(f.type))) throw new Error("Select 1–12 PNG, JPEG, or WebP files, up to 30 MB each.");
       if (![cols,width,gap].every(Number.isInteger) || cols<1 || cols>6 || width<160 || width>1600 || gap<0 || gap>100) throw new Error("Enter valid integer layout dimensions.");
@@ -210,19 +241,21 @@ export function renderResearch(slug, { root, setStatus, copyText, downloadBlob, 
   }
 
   if (slug === "research-csv") {
-    mount("Inspect a research table","Record numbers include the header. Blank cells, NA, N/A and NULL are flagged as missing.",
-      `${area("CSV data","input",'spellcheck="false" maxlength="1000000"')}<div class="control-grid">${select("Delimiter","delimiter",[[",","Comma"],[";","Semicolon"],["tab","Tab"]])}${field("ID column (optional)","id")}${field("Group column (optional)","group")}${field("Numeric columns (comma-separated)","numeric")}</div>
+    mount("Inspect a research table","Record numbers include the header. Blank cells and your selected markers are flagged as missing.",
+      `${area("CSV data","input",'spellcheck="false" maxlength="1000000"')}<div class="control-grid">${select("Delimiter","delimiter",[[",","Comma"],[";","Semicolon"],["tab","Tab"]])}${field("ID column (optional)","id")}${field("Group column (optional)","group")}${field("Numeric columns (comma-separated)","numeric")}${field("Missing markers (comma-separated)","missing",'value="NA,N/A,NULL"')}</div>
       <div class="toolbar">${button("example","Load example")}${button("run","Check table")}${button("save","Download report")}</div>${output}`);
     const run = () => {
       get("research-output").value="";
       const rows=parseCsv(val("input").replace(/^\uFEFF/,""),val("delimiter")==="tab"?"\t":val("delimiter"));
-      const report=inspectCsv(rows,{id:val("id").trim(),group:val("group").trim(),numeric:val("numeric").split(",").map(s=>s.trim()).filter(Boolean)});
+      const missing=val("missing").split(",").map(s=>s.trim()).filter(Boolean);
+      const report=inspectCsv(rows,{missing,id:val("id").trim(),group:val("group").trim(),numeric:val("numeric").split(",").map(s=>s.trim()).filter(Boolean)});
       const counts=[...report.counts].map(([name,n])=>`${name}: ${n}`);
       const uneven=new Set(report.counts.values()).size>1;
-      get("research-output").value=[`${report.records} data records; ${report.issues.length} flags.`,...(counts.length?["",`Group counts${uneven?" (unequal counts)":""}:`,...counts]:[]),"",...report.issues].join("\n");
+      get("research-output").value=[`Missing: blank cells${missing.length ? " and "+missing.join(", ") : ""}.\n${report.records} data records; ${report.issues.length} flags.`,...(counts.length?["",`Group counts${uneven?" (unequal counts)":""}:`,...counts]:[]),"",...report.issues].join("\n");
     };
     on("example","click",()=>{get("input").value="id,group,value\nS01,Control,2.4\nS02,Treatment,NA\nS01,Control,unknown";get("id").value="id";get("group").value="group";get("numeric").value="value";run();});
     on("run","click",run);
+    for (const id of ["input","id","group","numeric","missing","delimiter"]) on(id,"input",()=>{get("research-output").value="";});
     on("save","click",()=>{if (val("research-output")) save(val("research-output"),"research-csv-report.txt");});
     return;
   }
@@ -242,27 +275,45 @@ export function renderResearch(slug, { root, setStatus, copyText, downloadBlob, 
         return [match[1].trim(),Number(match[2])];
       });
       const seed=val("seed");
-      const assignment=randomizeSamples(lines(val("ids")),groups,seed);
-      const cell=(value)=>`"${(/^[\s]*[=+\-@]/.test(value) ? "'"+value : value).replaceAll('"','""')}"`;
-      csv=["sample_id,group,seed,algorithm",...assignment.map(row=>[...row,seed,"mulberry32-fisher-yates-v1"].map(cell).join(","))].join("\r\n");
+      const ids=lines(val("ids"));
+      const positions=new Map(ids.map((id,i)=>[id,String(i+1)]));
+      const settings=new Map(groups.map(([group,count],i)=>[group,[String(i+1),String(count)]]));
+      const assignment=randomizeSamples(ids,groups,seed);
+      const cell=(value)=>`"${(/^'|^\s*[=+\-@]/.test(value) ? "'"+value : value).replaceAll('"','""')}"`;
+      csv=["sample_id,group,seed,algorithm,input_order,group_order,group_size",...assignment.map(row=>[...row,seed,"mulberry32-fisher-yates-v1",positions.get(row[0]),...settings.get(row[1])].map(cell).join(","))].join("\r\n");
       get("research-output").value=csv;
-      setStatus(`Assigned ${assignment.length} samples. Spreadsheet formula-like values are prefixed with an apostrophe in the CSV.`,"success");
+      setStatus(`Assigned ${assignment.length} samples. For exact replay, remove one leading apostrophe from each CSV value that starts with one.`,"success");
     });
     on("save","click",()=>{if (csv) save(csv,"sample-assignments.csv");});
     return;
   }
 
-  mount("Check and clean references","Review duplicate DOIs, citation-key conflicts and missing years. Optional deduplication keeps the first occurrence.",
+  mount("Check and clean references","Review duplicate DOIs, citation-key conflicts and missing years. Review the full records and choose which occurrence to retain.",
     `${select("Format","format",[["bib","BibTeX"],["ris","RIS"]])}${area("Bibliography","input",'spellcheck="false" maxlength="500000"')}
-    <label><input type="checkbox" id="deduplicate"> Remove later entries with the same DOI</label>
+    <label><input type="checkbox" id="deduplicate"> Apply selections to duplicate DOIs</label><div id="duplicate-choices"></div>
     <div class="toolbar">${button("run","Review references")}${button("save","Download result")}</div>${area("Findings","findings","readonly")}${output}`);
   let format = "bib";
-  on("run","click",()=>{
+  const choices = new Map();
+  function review() {
     get("research-output").value="";get("findings").value="";
     format=val("format");
-    const result=cleanReferences(val("input"),format,get("deduplicate").checked);
+    const result=cleanReferences(val("input"),format,get("deduplicate").checked, choices);
     get("findings").value=[`${result.issues.length} flags; ${result.removed} entries removed.`,...result.issues].join("\n");
     get("research-output").value=result.text;
-  });
+    get("duplicate-choices").replaceChildren(...[...result.duplicates].map(([doi,group],i)=>{
+      const list=document.createElement("fieldset"), title=document.createElement("legend");
+      title.textContent="Keep one record for "+doi; list.append(title);
+      for (const item of group) {
+        const label=document.createElement("label"), radio=document.createElement("input"), raw=document.createElement("pre");
+        radio.type="radio"; radio.name="doi-group-"+i; radio.checked=(choices.get(doi) ?? group[0].number)===item.number;
+        radio.onchange=()=>{choices.set(doi,item.number);get("deduplicate").checked=true;review();};
+        raw.textContent=item.raw; label.append(radio,"Record "+item.number,raw); list.append(label);
+      }
+      return list;
+    }));
+  }
+  on("run","click",review);
+  on("deduplicate","change",review);
+  for (const id of ["input","format"]) on(id,"input",()=>{ choices.clear(); get("deduplicate").checked=false;get("duplicate-choices").replaceChildren();get("findings").value=get("research-output").value=""; });
   on("save","click",()=>{if (val("research-output")) save(val("research-output"),`references.${format}`);});
 }

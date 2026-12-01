@@ -45,3 +45,18 @@ test("bibliography review preserves input and optionally deduplicates normalized
   assert.equal(cleanReferences(ris,"ris",true).removed,1);
   assert.throws(()=>cleanReferences("@article{bad, title={A}","bib",false),/not closed/);
 });
+
+test("retaining the second DOI preserves comments containing a copy of the removed record", () => {
+  const first = "@article{a,doi={x}}", second = "@article{b,doi={x},year={2021}}";
+  const prefix = "\ufeff% Copied from " + first + "\n";
+  const records = prefix + first + "\n" + second;
+  const result = cleanReferences(records, "bib", true, new Map([["x",2]]));
+  assert.equal(result.text, prefix + "\n" + second);
+  assert.equal(result.removed, 1);
+});
+
+test("CSV missing markers are configurable while an empty cell always counts as missing", () => {
+  const result = inspectCsv([["site"],["NA"],[""],["null"]], {group:"site",numeric:[],missing:["NULL"]});
+  assert.deepEqual([...result.counts], [["NA",1]]);
+  assert.equal(result.issues.length,2);
+});

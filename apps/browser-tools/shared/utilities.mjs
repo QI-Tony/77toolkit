@@ -12,9 +12,11 @@ export function convertInteger(input, fromBase, toBase) {
   if (prefix && text.startsWith(prefix)) text = text.slice(2);
   if (!text || text.length > 4096) throw new Error("Enter between 1 and 4,096 digits.");
   let value = 0n;
+  let position = input.length - input.trimStart().length + input.trim().length - text.length;
   for (const character of text) {
     const digit = DIGITS.indexOf(character);
-    if (digit < 0 || digit >= fromBase) throw new Error(`“${character}” is not a base-${fromBase} digit.`);
+    if (digit < 0 || digit >= fromBase) throw Object.assign(new Error(`Invalid base-${fromBase} digit “${character}” at position ${position + 1}.`), {position});
+    position += character.length;
     value = value * BigInt(fromBase) + BigInt(digit);
   }
   return (negative ? -value : value).toString(toBase);

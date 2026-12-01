@@ -2,18 +2,29 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { createServer } from "node:http";
+import { checkReviewedTools } from "./check-reviewed-tools.mjs";
 import { chromium } from "playwright-core";
 
+const dist = path.resolve("dist");
+const types = {".html":"text/html",".js":"text/javascript",".mjs":"text/javascript",".css":"text/css",".png":"image/png"};
+const server = createServer(async (req,res) => {
+  try {
+    const pathname = new URL(req.url,"http://localhost").pathname;
+    const file = path.join(dist,pathname,pathname.endsWith("/") ? "index.html" : "");
+    if (!file.startsWith(dist+path.sep)) throw new Error("Outside build directory");
+    const bytes = await readFile(file);
+    res.writeHead(200,{"Content-Type": types[path.extname(file)] || "application/octet-stream"});
+    res.end(bytes);
+  } catch { res.writeHead(404).end(); }
+});
 const browser = await chromium.launch({ channel: "chrome" });
 try {
   const page = await browser.newPage({ viewport: { width:390, height:844 }, hasTouch:true });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  const origin = "https://preview.test";
-  await page.route(origin + "/**", async route => {
-    const pathname = new URL(route.request().url()).pathname;
-    await route.fulfill({ path:path.join("dist", pathname, pathname.endsWith("/") ? "index.html" : "") });
-  });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  const origin = "http://127.0.0.1:" + server.address().port;
   async function download(selector) {
     const pending = page.waitForEvent("download");
     await page.locator(selector).click();
@@ -59,13 +70,15 @@ try {
   const fixture = {name:"receipt.png",mimeType:"image/png",buffer:png};
   await page.locator("#shot-file").setInputFiles(fixture);
   await page.waitForFunction(() => document.querySelector("#shot-save").disabled);
+  await page.getByText(/Image ready · 720 × 370/).waitFor();
   const touch = await page.context().newCDPSession(page);
-  await canvas.scrollIntoViewIfNeeded();
+  await canvas.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
   const box = await canvas.boundingBox();
+  assert.equal(await page.evaluate(({x,y,width,height})=>document.elementFromPoint(x+width*.1,y+height*.1)?.id,box),"shot-canvas");
   for (const [type,fraction] of [["touchStart",.1],["touchMove",.6],["touchEnd",0]]) {
     await touch.send("Input.dispatchTouchEvent",{type,touchPoints:fraction ? [{x:box.x+box.width*fraction,y:box.y+box.height*fraction}] : []});
   }
-  assert.ok(await page.locator("#shot-save").isEnabled());
+  await page.locator("#shot-save:enabled").waitFor();
 
   await page.goto(origin+"/tools/image-compressor/");
   await page.locator("#image-file").setInputFiles(fixture);
@@ -142,8 +155,10 @@ try {
   await page.locator('[name="simulation"]').selectOption("Tritanopia");
   await page.locator('input[type=file]').setInputFiles(fixture);
   await page.getByText(/Preview: 720 × 370/).waitFor();
+  await checkReviewedTools(page,origin,download,samplePixels,fixture);
   assert.deepEqual(errors,[]);
-  console.log("Verified PNG export pixels, touch and keyboard covers, clipboard fallback, file limits, tabular data, checklist and synchronized previews at 390px.");
+  console.log("Passed browser regressions for all 40 tools and the figure submission checklist at a 390px viewport.");
 } finally {
   await browser.close();
+  server.close();
 }

@@ -42,21 +42,25 @@ export function compareTables(before, after, key) {
   return changes;
 }
 
-export function renderTableDiff({ root, parseCsv, setStatus }) {
+export function renderTableDiff({ root, parseCsv, setStatus, downloadBlob }) {
   root.innerHTML = `<section class="tool-panel"><h2>Compare rows by a shared ID</h2><p>Paste both tables with their column headers. Row and column order can differ.</p>
     <div class="input-grid"><label class="field"><span>Earlier table</span><textarea id="earlier" rows="7"></textarea></label>
     <label class="field"><span>Later table</span><textarea id="later" rows="7"></textarea></label></div>
     <div class="toolbar"><label>Format <select id="delimiter"><option value="tab">Excel paste (tabs)</option><option value="csv">CSV (commas)</option></select></label>
     <label>Match rows by <select id="key"></select></label><button class="button button-primary" id="compare">Compare tables</button>
-    <button class="button" id="example">Try example</button></div><p id="tool-status" role="status"></p>
+    <button class="button" id="export-diff" disabled>Download all differences (JSON)</button><button class="button" id="example">Try example</button></div><p id="tool-status" role="status"></p>
     <div class="table-diff-result" id="differences"></div></section>`;
   const el = id => root.querySelector("#" + id);
+  let report;
+  const clearReport = () => { report = null; el("export-diff").disabled = true; };
+  el("export-diff").onclick = () => { if (report) downloadBlob(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}),"table-changes.json"); };
   function rows(id) {
     const value = el(id).value;
     if (value.length > 1_000_000) throw new Error("Keep each pasted table under one million characters.");
     return parseCsv(value, el("delimiter").value === "tab" ? "\t" : ",");
   }
   function refresh() {
+    clearReport();
     const previous = el("key").value;
     el("differences").replaceChildren();
     el("key").replaceChildren();
@@ -68,10 +72,13 @@ export function renderTableDiff({ root, parseCsv, setStatus }) {
     } catch (error) { setStatus(error.message, "error"); }
   }
   function compare() {
+    clearReport();
     const output = el("differences");
     output.replaceChildren();
     try {
       const changes = compareTables(rows("earlier"), rows("later"), el("key").value);
+      report = changes.map(([change,id,column,earlier,later]) => ({change,id,column,earlier,later}));
+      el("export-diff").disabled = false;
       if (changes.length) {
         const table = document.createElement("table");
         const tr = table.createTHead().insertRow();
@@ -89,7 +96,7 @@ export function renderTableDiff({ root, parseCsv, setStatus }) {
     } catch (error) { setStatus(error.message, "error"); }
   }
   for (const id of ["earlier","later","delimiter"]) el(id).oninput = refresh;
-  el("key").onchange = () => { el("differences").replaceChildren(); setStatus(""); };
+  el("key").onchange = () => { clearReport(); el("differences").replaceChildren(); setStatus(""); };
   el("compare").onclick = compare;
   el("example").onclick = () => {
     el("delimiter").value = "tab";

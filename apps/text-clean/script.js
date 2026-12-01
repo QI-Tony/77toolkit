@@ -129,24 +129,21 @@ function removeInlineMarkup(text) {
 }
 
 function cleanText(value) {
-  const lines = value
-    .replace(/\r\n?/g, "\n")
-    .replace(/\u00a0/g, " ")
-    .replace(/[\u200b-\u200d\ufeff]/g, "")
-    .split("\n");
+  const lines = value.replace(/\r\n?/g,"\n").split("\n");
 
   const cleanedLines = [];
-  let inFence = false;
+  let fence = "";
 
   for (const originalLine of lines) {
-    let line = originalLine.trim();
-
-    if (/^```/.test(line) || /^~~~/.test(line)) {
-      inFence = !inFence;
+    const marker = originalLine.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = "";
+      else cleanedLines.push(originalLine);
       continue;
     }
-
-    if (!inFence) {
+    if (marker) { fence = marker[1]; continue; }
+    let line = originalLine.replace(/\u00a0/g," ").replace(/[\u200b-\u200d\ufeff]/g,"").trim();
+    if (line) {
       line = line
         .replace(/^#{1,6}\s+/, "")
         .replace(/^>\s?/, "")
@@ -159,25 +156,38 @@ function cleanText(value) {
       .replace(/[ \t]+/g, " ")
       .trim();
 
-    cleanedLines.push(line);
+    if (line) cleanedLines.push(line);
   }
 
-  return cleanedLines
-    .join("\n")
-    .replace(/\n{2,}/g, "\n")
-    .replace(/[ \t]+\n/g, "\n")
-    .trim();
+  return cleanedLines.join("\n");
 }
 
+let original = null;
+let lastCleaned = null;
+const undo = document.querySelector("#undo-clean");
+undo.onclick = () => {
+  if (original !== null) textBox.value = original;
+  original = lastCleaned = null;
+  undo.disabled = true;
+  updateEditorState();
+  setStatus("Original text restored.");
+};
+function applyCleaning() {
+  if (textBox.value === lastCleaned) return lastCleaned;
+  const before = textBox.value;
+  const cleaned = cleanText(before);
+  if (cleaned !== before) { original = before; undo.disabled = false; }
+  textBox.value = lastCleaned = cleaned;
+  return cleaned;
+}
 function cleanCurrentText() {
-  const cleaned = cleanText(textBox.value);
-  textBox.value = cleaned;
+  const cleaned = applyCleaning();
   updateEditorState();
   setStatus(cleaned ? "Formatting removed. Paragraphs use single line breaks." : "Paste text to clean.");
 }
 
 async function copyCleanText() {
-  const cleaned = cleanText(textBox.value);
+  const cleaned = applyCleaning();
 
   if (!cleaned) {
     setStatus("There is no text to copy.");
@@ -199,13 +209,13 @@ async function copyCleanText() {
 
 textBox.addEventListener("paste", () => {
   window.setTimeout(() => {
-    textBox.value = cleanText(textBox.value);
+    applyCleaning();
     updateEditorState();
     setStatus("Pasted text cleaned.");
   }, 0);
 });
 
-textBox.addEventListener("input", updateEditorState);
+textBox.addEventListener("input", () => { original = lastCleaned = null; undo.disabled = true; updateEditorState(); });
 textBox.addEventListener("scroll", updateLineMarkers);
 window.addEventListener("resize", updateLineMarkers);
 cleanBtn.addEventListener("click", cleanCurrentText);
@@ -213,6 +223,7 @@ copyBtn.addEventListener("click", copyCleanText);
 
 clearBtn.addEventListener("click", () => {
   textBox.value = "";
+  original = lastCleaned = null; undo.disabled = true;
   updateEditorState();
   setStatus("Cleared.");
 });

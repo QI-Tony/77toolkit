@@ -49,13 +49,15 @@ export function createFigureSubmissionPage(script) {
         <h2>3. Review the final export</h2>
         <p>Check the exported figure at its placed size. If you combine panels, check resolution again after export. <a href="/tools/figure-panels/">Open Multi-panel Figure Builder</a> if the journal accepts raster panels.</p>
         <ul id="figure-checklist">
-          <li>Check the journal’s placed width, file format, and resolution requirements for this figure type.</li>
-          <li>Distinguish groups with labels, patterns, markers, or line styles as well as color.</li>
-          <li>Preview the figure in grayscale and under simulated color vision differences.</li>
-          <li>Check effective resolution at placed size. If it is too low, re-export from the source.</li>
-          <li>Confirm that axis labels, units, legends, and panel letters are readable and match the caption.</li>
-          <li>Open the final export and check for clipping or missing elements.</li>
+          <li><label><input type="checkbox"> Check the journal’s placed width, file format, and resolution requirements for this figure type.</label></li>
+          <li><label><input type="checkbox"> Distinguish groups with labels, patterns, markers, or line styles as well as color.</label></li>
+          <li><label><input type="checkbox"> Preview the figure in grayscale and under simulated color vision differences.</label></li>
+          <li><label><input type="checkbox" id="resolution-reviewed"> Check effective resolution at placed size. If it is too low, re-export from the source.</label></li>
+          <li><label><input type="checkbox"> Confirm that axis labels, units, legends, and panel letters are readable and match the caption.</label></li>
+          <li><label><input type="checkbox"> Open the final export and check for clipping or missing elements.</label></li>
         </ul>
+        <label><input type="checkbox" id="include-measurements"> Include calculated resolution and placed width</label>
+        <textarea id="checklist-copy-text" readonly hidden aria-label="Checklist text for copying"></textarea>
         <button class="button" type="button" id="copy-figure-checklist" hidden>Copy checklist</button>
         <p id="figure-copy-status" role="status"></p>
       </section>

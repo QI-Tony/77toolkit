@@ -55,12 +55,12 @@ function samplePixels(img, maxDim = 160) {
 /**
  * K-Means++ 初始化质心
  */
-function initCentroids(pixels, k) {
+function initCentroids(pixels, k, random) {
   const n = pixels.length
   const centroids = []
 
   // 第一个质心：随机选
-  centroids.push([...pixels[Math.floor(Math.random() * n)]])
+  centroids.push([...pixels[Math.floor(random() * n)]])
 
   for (let ci = 1; ci < k; ci++) {
     // 计算每个像素到最近质心的距离²
@@ -77,7 +77,7 @@ function initCentroids(pixels, k) {
     }
 
     // 按概率选取下一个质心
-    let threshold = Math.random() * total
+    let threshold = random() * total
     let cumSum = 0
     let chosen = n - 1
     for (let i = 0; i < n; i++) {
@@ -99,9 +99,11 @@ function initCentroids(pixels, k) {
  */
 function kMeans(pixels, k, maxIter = 15) {
   const n = pixels.length
+  let seed = 77
+  const random = () => { seed = (Math.imul(seed,1664525) + 1013904223) >>> 0; return seed / 4294967296 }
   k = Math.min(k, n)
 
-  let centroids = initCentroids(pixels, k)
+  let centroids = initCentroids(pixels, k, random)
   const assignments = new Uint8Array(n)
 
   for (let iter = 0; iter < maxIter; iter++) {
@@ -147,7 +149,7 @@ function kMeans(pixels, k, maxIter = 15) {
         ]
       } else {
         // 空聚类：随机重置
-        centroids[j] = [...pixels[Math.floor(Math.random() * n)]]
+        centroids[j] = [...pixels[Math.floor(random() * n)]]
       }
     }
   }
@@ -211,7 +213,7 @@ export async function extractColors(img, numColors = 8) {
 
   let clusters = kMeans(pixels, numColors)
   clusters = mergeSimilar(clusters)
-  clusters.sort((a, b) => b.count - a.count)
+  clusters.sort((a, b) => b.count - a.count || a.color[0]-b.color[0] || a.color[1]-b.color[1] || a.color[2]-b.color[2])
 
   const totalPixels = pixels.length
 
